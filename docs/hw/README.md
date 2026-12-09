@@ -1,6 +1,9 @@
 # The hardware
 
-A page for each part of the GCE Vectrex and each format of its games, such as a processor,
-the picture, sound, cartridges or discs, and controllers. There are none yet. Each
-one says what the part does, how vexemu emulates it, where its facts are from, and what
-is missing or a guess. Add it to `SUMMARY.md`, and list it here.
+How each part of the GCE Vectrex works and how `vexemu-core` implements it:
+
+- [MC68A09 CPU](cpu.md)
+- [MOS 6522 VIA and analog multiplexer](via.md)
+- [Analog vector display and phosphor CRT](vector.md)
+- [Sound and controllers](sound.md)
+- [Cartridges and memory map](cartridge.md)

@@ -11,3 +11,9 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+forge-state = { workspace = true }
+forge-ym2149 = { workspace = true }
+vex-m6809 = { path = "../vex-m6809" }
+sha1 = "0.10"

@@ -1,19 +1,368 @@
-//! The GCE Vectrex as a library.
+//! GCE Vectrex emulator core (`vexemu-core`).
 //!
-//! Every mode of the one binary (standalone, `--core`, the C API and libretro)
-//! uses it through emuforge's own interface, and so do the lab and the tests.
-//! The core has no window, sound device, gamepad, clock or file dialog: a mode
-//! gives it input and shows what it makes. The same settings, game and input
-//! give the same output on every machine.
+//! Pure, deterministic, stepped core with no windowing, sound device, gamepad, thread, or
+//! front-end dependencies. Drives a Motorola MC68A09 CPU ([`vex_m6809::Cpu`]), MOS 6522 VIA
+//! ([`via::Via`]), analog CRT vector generator and P4 phosphor rasterizer
+//! ([`vector::VectorDisplay`]), and GI AY-3-8912 PSG + external DAC ([`audio::Audio`]).
 #![forbid(unsafe_code)]
 
-/// What has to be the same for two runs to be the same.
+pub mod audio;
+pub mod cartridge;
+pub mod input;
+pub mod vector;
+pub mod via;
+
+use forge_state::{StateIo, Stateful};
+use vex_m6809::{Bus, Cpu};
+
+pub use audio::{AUDIO_RATE, Audio, CPU_CLOCK};
+pub use cartridge::{Cartridge, CartridgeError, Mapping};
+pub use input::{Controller, Input};
+pub use vector::{HEIGHT, VectorDisplay, VectorSegment, WIDTH};
+pub use via::Via;
+
+/// Nominal Vectrex refresh rate in Hz (1.5 MHz / 30,000 E-cycles = 50.0 Hz).
+pub const FRAME_RATE: f64 = 50.0;
+
+/// E-clock cycles per nominal 50 Hz frame (`1,500,000 / 50 = 30,000`).
+pub const CYCLES_PER_FRAME: u32 = CPU_CLOCK / 50;
+
+/// Size of Vectrex system RAM (`$C800–$CBFF`, mirrored across `$C800–$CFFF`).
+pub const RAM_SIZE: usize = 1024;
+
+/// Size of the Vectrex EXEC ROM (`$E000–$FFFF`).
+pub const EXEC_SIZE: usize = 8192;
+
+/// Power-on settings for constructing a [`Console`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PowerOn {
-    /// What every byte of RAM holds when the console is turned on.
+pub struct Settings {
+    /// Initial fill byte for the 1 KiB system RAM at power-on (deterministic default: `0x00`).
     pub ram_fill: u8,
-    /// What the console's random numbers, if it has any, start from.
-    pub seed: u64,
+}
+
+/// Complete GCE Vectrex console state.
+#[derive(Clone, Debug)]
+pub struct Console {
+    /// Motorola MC68A09 microprocessor.
+    pub cpu: Cpu,
+    /// MOS 6522 VIA and CD4052B analog sample-and-hold latches.
+    pub via: Via,
+    /// Analog CRT deflection integrators and P4 phosphor framebuffer.
+    pub vector: VectorDisplay,
+    /// GI AY-3-8912 PSG and external audio DAC synthesizer.
+    pub audio: Audio,
+    /// 1 KiB system RAM (`$C800–$CBFF`, mirrored at `$CC00–$CFFF`).
+    pub ram: [u8; RAM_SIZE],
+    /// 8 KiB EXEC ROM (`$E000–$FFFF`), either our built-in replacement or a developer dump.
+    exec_rom: Box<[u8; EXEC_SIZE]>,
+    /// True if an external developer EXEC ROM has been installed (never in published builds).
+    external_exec: bool,
+    /// Loaded cartridge ROM (`$0000–$7FFF`).
+    cartridge: Cartridge,
+    /// Current controller inputs for Ports 1 and 2.
+    input: Input,
+    /// Total E-clock cycles executed since reset.
+    cycle: u64,
+    /// E-clock cycle up to which VIA, vector, and audio have been synchronized.
+    synced_cycle: u64,
+    /// Next cycle at which VIA could possibly assert `IRQ` (lazy check).
+    next_irq_cycle: u64,
+    /// Power-on settings.
+    settings: Settings,
+}
+
+/// Temporary minimal reset-only EXEC stub used until the full clean-room EXEC module lands.
+fn default_exec_stub() -> Box<[u8; EXEC_SIZE]> {
+    let mut rom = Box::new([0x12u8; EXEC_SIZE]); // NOP fill
+    // Reset vector ($FFFE-$FFFF -> $F000): simple idle loop (BRA -2)
+    rom[0x1000] = 0x20;
+    rom[0x1001] = 0xFE;
+    rom[0x1FFE] = 0xF0;
+    rom[0x1FFF] = 0x00;
+    rom
+}
+
+impl Console {
+    /// Construct a Vectrex console from raw cartridge bytes.
+    ///
+    /// # Errors
+    /// Returns [`CartridgeError`] if the ROM image is empty or exceeds 64 KiB.
+    pub fn from_bytes(bytes: &[u8], settings: Settings) -> Result<Self, CartridgeError> {
+        let cartridge = Cartridge::load(bytes)?;
+        Ok(Self::from_cartridge(cartridge, settings))
+    }
+
+    /// Construct a Vectrex console from an already-loaded [`Cartridge`].
+    #[must_use]
+    pub fn from_cartridge(cartridge: Cartridge, settings: Settings) -> Self {
+        let mut console = Self {
+            cpu: Cpu::new(),
+            via: Via::new(),
+            vector: VectorDisplay::new(),
+            audio: Audio::new(),
+            ram: [settings.ram_fill; RAM_SIZE],
+            exec_rom: default_exec_stub(),
+            external_exec: false,
+            cartridge,
+            input: Input::default(),
+            cycle: 0,
+            synced_cycle: 0,
+            next_irq_cycle: u64::MAX,
+            settings,
+        };
+        console.reset();
+        console
+    }
+
+    /// Install an external 8 KiB EXEC ROM dump for developer-only boundary comparison
+    /// (`vexemu-dev --features firmware`). Resets the console immediately.
+    pub fn install_external_exec(&mut self, rom: Box<[u8; EXEC_SIZE]>) {
+        self.exec_rom = rom;
+        self.external_exec = true;
+        self.reset();
+    }
+
+    /// Returns `true` if an external developer EXEC ROM is active.
+    #[must_use]
+    pub const fn has_external_exec(&self) -> bool {
+        self.external_exec
+    }
+
+    /// Returns a reference to the loaded [`Cartridge`].
+    #[must_use]
+    pub const fn cartridge(&self) -> &Cartridge {
+        &self.cartridge
+    }
+
+    /// Returns the active [`Settings`].
+    #[must_use]
+    pub const fn settings(&self) -> Settings {
+        self.settings
+    }
+
+    /// Total E-clock cycles executed since reset.
+    #[must_use]
+    pub const fn cycle(&self) -> u64 {
+        self.cycle
+    }
+
+    /// Read a byte from the 64 KiB address space without side effects (for tests & dev tools).
+    #[must_use]
+    pub fn peek(&self, addr: u16) -> u8 {
+        match addr {
+            0x0000..=0x7FFF => self.cartridge.read(addr, self.via.pb6_high()),
+            0xC800..=0xCFFF => self.ram[usize::from(addr & 0x03FF)],
+            0xE000..=0xFFFF => self.exec_rom[usize::from(addr - 0xE000)],
+            _ => 0xFF,
+        }
+    }
+
+    /// Reset the console to power-on state (preserves the loaded cartridge and EXEC ROM).
+    pub fn reset(&mut self) {
+        self.via.reset();
+        self.vector.reset();
+        self.audio.reset();
+        self.ram.fill(self.settings.ram_fill);
+        self.cycle = 0;
+        self.synced_cycle = 0;
+        self.next_irq_cycle = u64::MAX;
+        self.audio.set_port_a(self.input.port_a_buttons());
+
+        let mut cpu = Cpu::new();
+        {
+            let mut bus = SystemBus { console: self };
+            cpu.reset(&mut bus);
+        }
+        self.cpu = cpu;
+        self.cycle = 0;
+        self.synced_cycle = 0;
+    }
+
+    /// Step a single MC6809 instruction and return the E-cycles consumed.
+    pub fn step_instruction(&mut self) -> u32 {
+        // Only catch up VIA/IRQ before the instruction if we have reached `next_irq_cycle`.
+        if self.cycle >= self.next_irq_cycle {
+            self.sync_peripherals();
+            self.cpu.set_irq(self.via.irq_pending());
+        }
+
+        let mut cpu = self.cpu.clone();
+        let cycles = {
+            let mut bus = SystemBus { console: self };
+            cpu.step(&mut bus)
+        };
+        self.cpu = cpu;
+        cycles
+    }
+
+    /// Run one nominal 50 Hz frame (30,000 E-clock cycles), updating audio and framebuffer.
+    pub fn run_frame(&mut self, input: Input) {
+        self.input = input;
+        self.audio.set_port_a(input.port_a_buttons());
+        self.audio.begin_frame();
+        self.vector.begin_frame();
+
+        let target = self.cycle + u64::from(CYCLES_PER_FRAME);
+        while self.cycle < target {
+            if self.cycle >= self.next_irq_cycle {
+                self.sync_peripherals();
+                self.cpu.set_irq(self.via.irq_pending());
+            }
+            let mut cpu = self.cpu.clone();
+            {
+                let mut bus = SystemBus { console: self };
+                cpu.step(&mut bus);
+            }
+            self.cpu = cpu;
+        }
+
+        self.sync_peripherals();
+        self.cpu.set_irq(self.via.irq_pending());
+        self.vector.finish_frame();
+    }
+
+    /// Catch up VIA timers, Shift Register, vector beam, and AY-3-8912 audio to `self.cycle`.
+    #[inline]
+    pub fn sync_peripherals(&mut self) {
+        let delta = self.cycle.saturating_sub(self.synced_cycle);
+        if delta > 0 {
+            self.via.tick(delta as u32, &mut self.vector, &mut self.audio);
+            self.synced_cycle = self.cycle;
+        }
+        let until_irq = self.via.cycles_until_next_irq();
+        self.next_irq_cycle = if until_irq == u32::MAX {
+            u64::MAX
+        } else {
+            self.cycle.saturating_add(u64::from(until_irq))
+        };
+    }
+
+    /// Rendered portrait RGBA8888 framebuffer (`WIDTH * HEIGHT * 4`).
+    #[must_use]
+    pub fn framebuffer(&self) -> &[u8] {
+        self.vector.framebuffer()
+    }
+
+    /// Monochrome P4 phosphor intensity buffer (`WIDTH * HEIGHT`, `0..=255`) for overlay extras.
+    #[must_use]
+    pub fn intensity_buffer(&self) -> &[u8] {
+        self.vector.intensity_buffer()
+    }
+
+    /// Interleaved stereo `i16` audio samples generated during the last frame.
+    #[must_use]
+    pub fn audio_samples(&self) -> &[i16] {
+        self.audio.samples()
+    }
+
+    /// Serialize the full machine state using `forge-state`.
+    #[must_use]
+    pub fn save_state(&mut self) -> Vec<u8> {
+        self.sync_peripherals();
+        let mut io = StateIo::save();
+        self.state(&mut io);
+        io.into_bytes()
+    }
+
+    /// Restore the full machine state from bytes produced by [`Console::save_state`].
+    ///
+    /// Leaves the current console untouched if the state is malformed or incompatible.
+    ///
+    /// # Errors
+    /// Returns a human-readable error message if the state stream is invalid.
+    pub fn load_state(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let mut probe = self.clone();
+        let mut io = StateIo::load(bytes.to_vec());
+        probe.state(&mut io);
+        if let Some(err) = io.failed() {
+            return Err(format!("invalid vexemu savestate: {err}"));
+        }
+        *self = probe;
+        Ok(())
+    }
+}
+
+impl Stateful for Console {
+    fn state(&mut self, io: &mut StateIo) {
+        io.section(*b"VEXM", 1, |io, _| {
+            self.cpu.state(io);
+            self.via.state(io);
+            self.vector.state(io);
+            self.audio.state(io);
+            for b in &mut self.ram {
+                b.state(io);
+            }
+            self.input.state(io);
+            self.cycle.state(io);
+            self.synced_cycle.state(io);
+            self.next_irq_cycle.state(io);
+        });
+    }
+}
+
+/// Internal MC6809 bus view wired into [`Console`], syncing VIA/Vector/Audio lazily on `$D000–$D7FF`.
+struct SystemBus<'a> {
+    console: &'a mut Console,
+}
+
+impl Bus for SystemBus<'_> {
+    #[inline]
+    fn read(&mut self, addr: u16) -> u8 {
+        self.console.cycle += 1;
+        match addr {
+            0x0000..=0x7FFF => self.console.cartridge.read(addr, self.console.via.pb6_high()),
+            0xC800..=0xCFFF => self.console.ram[usize::from(addr & 0x03FF)],
+            0xD000..=0xD7FF => {
+                self.console.sync_peripherals();
+                let val = self.console.via.read(
+                    (addr & 0x000F) as u8,
+                    &mut self.console.audio,
+                    &self.console.input,
+                );
+                // Recompute next IRQ deadline after register read (may have cleared T1/T2/SR).
+                let until_irq = self.console.via.cycles_until_next_irq();
+                self.console.next_irq_cycle = if until_irq == u32::MAX {
+                    u64::MAX
+                } else {
+                    self.console.cycle.saturating_add(u64::from(until_irq))
+                };
+                val
+            }
+            0xE000..=0xFFFF => self.console.exec_rom[usize::from(addr - 0xE000)],
+            _ => 0xFF,
+        }
+    }
+
+    #[inline]
+    fn write(&mut self, addr: u16, val: u8) {
+        self.console.cycle += 1;
+        match addr {
+            0xC800..=0xCFFF => {
+                self.console.ram[usize::from(addr & 0x03FF)] = val;
+            }
+            0xD000..=0xD7FF => {
+                self.console.sync_peripherals();
+                self.console.via.write(
+                    (addr & 0x000F) as u8,
+                    val,
+                    &mut self.console.vector,
+                    &mut self.console.audio,
+                );
+                let until_irq = self.console.via.cycles_until_next_irq();
+                self.console.next_irq_cycle = if until_irq == u32::MAX {
+                    u64::MAX
+                } else {
+                    self.console.cycle.saturating_add(u64::from(until_irq))
+                };
+            }
+            _ => {}
+        }
+    }
+
+    #[inline]
+    fn idle(&mut self, cycles: u32) {
+        self.console.cycle += u64::from(cycles);
+    }
 }
 
 #[cfg(test)]
@@ -21,7 +370,74 @@ mod tests {
     use super::*;
 
     #[test]
-    fn two_consoles_are_turned_on_alike_by_default() {
-        assert_eq!(PowerOn::default(), PowerOn { ram_fill: 0, seed: 0 });
+    fn two_consoles_are_deterministic_and_savestate_roundtrips_exactly() {
+        let rom = vec![0x12u8; 4096];
+        let mut a = Console::from_bytes(&rom, Settings::default()).unwrap();
+        let mut b = Console::from_bytes(&rom, Settings::default()).unwrap();
+        for _ in 0..3 {
+            a.run_frame(Input::default());
+            b.run_frame(Input::default());
+        }
+        assert_eq!(a.framebuffer(), b.framebuffer());
+        assert_eq!(a.audio_samples(), b.audio_samples());
+        assert_eq!(a.cycle(), b.cycle());
+
+        let state = a.save_state();
+        a.run_frame(Input::default());
+        b.load_state(&state).unwrap();
+        b.run_frame(Input::default());
+        assert_eq!(a.framebuffer(), b.framebuffer());
+        assert_eq!(a.audio_samples(), b.audio_samples());
+    }
+
+    #[test]
+    fn mc6809_program_driving_via_draws_a_vector_on_the_crt() {
+        // Tiny 6809 program placed in EXEC ROM ($F000) that configures VIA and draws one diagonal
+        // vector on screen, verifying CPU <-> Bus <-> VIA <-> VectorDisplay end-to-end!
+        let mut exec = Box::new([0x12u8; EXEC_SIZE]);
+        let prog: &[u8] = &[
+            0x86, 0xD0, // LDA #$D0
+            0x1F, 0x8B, // TFR A,DP -> direct page = VIA ($D0xx)
+            0x86, 0xDF, // LDA #$DF
+            0x97, 0x02, // STA <DDRB
+            0x86, 0xFF, // LDA #$FF
+            0x97, 0x03, // STA <DDRA
+            0x86, 0x98, // LDA #$98 (T1 PB7 one-shot + SR Mode 6)
+            0x97, 0x0B, // STA <ACR
+            0x86, 0xCE, // LDA #$CE (CA2=1 unzero)
+            0x97, 0x0C, // STA <PCR
+            // Set Z = 120
+            0x86, 0x78, // LDA #120
+            0x97, 0x01, // STA <ORA
+            0x86, 0x04, // LDA #$04 (MUX on, SEL=Z)
+            0x97, 0x00, // STA <ORB
+            0x86, 0x05, // LDA #$05 (MUX off)
+            0x97, 0x00, // STA <ORB
+            // Set Y = +80
+            0x86, 0x50, // LDA #80
+            0x97, 0x01, // STA <ORA
+            0x0F, 0x00, // CLR <ORB (MUX on, SEL=Y)
+            0x86, 0x01, // LDA #$01 (MUX off)
+            0x97, 0x00, // STA <ORB
+            // Set X = +80, SR = $FF, T1 = 100
+            0x86, 0x50, // LDA #80
+            0x97, 0x01, // STA <ORA
+            0x86, 0xFF, // LDA #$FF
+            0x97, 0x0A, // STA <SR
+            0x86, 0x64, // LDA #100
+            0x97, 0x04, // STA <T1CL
+            0x0F, 0x05, // CLR <T1CH (starts ramp!)
+            0x20, 0xFE, // BRA * (idle)
+        ];
+        exec[0x1000..0x1000 + prog.len()].copy_from_slice(prog);
+        exec[0x1FFE] = 0xF0;
+        exec[0x1FFF] = 0x00;
+
+        let mut console = Console::from_bytes(&[0u8; 4096], Settings::default()).unwrap();
+        console.install_external_exec(exec);
+        console.run_frame(Input::default());
+
+        let lit = console.intensity_buffer().iter().filter(|&&v| v > 0).count();
+        assert!(lit > 40, "expected drawn vector pixels from 6809 program, got {lit}");
     }
 }
