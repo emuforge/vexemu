@@ -18,6 +18,7 @@ workspace = true
 firmware = ["dep:forge-firmware"]
 
 [dependencies]
+forge-app = { workspace = true }
 forge-firmware = { workspace = true, optional = true }
 vex-m6809 = { path = "../../crates/vex-m6809" }
 vexemu-core = { path = "../../crates/vexemu-core" }

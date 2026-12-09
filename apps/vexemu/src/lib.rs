@@ -68,7 +68,7 @@ pub static EMULATOR: Emulator = Emulator {
     help: "\
 Joystick: left analog stick, D-pad, or arrow keys / W A S D
 Buttons 1–4: west (1), north (2), south (3), east or Start/Enter (4)
-Overlays: choose a built-in color filter in Settings -> Overlay, or place .png files in overlays/",
+Overlays: choose a built-in color filter in Settings -> Overlay, or place .ovr/.png files in overlays/",
     load: |game, start| Ok(Box::new(Game::load(game, start)?)),
 };
 
@@ -112,7 +112,7 @@ impl Game {
         self.overlay = match file {
             Some(path) => std::fs::read(&path)
                 .map_err(|e| e.to_string())
-                .and_then(|bytes| vexemu_overlays::Overlay::from_png(&bytes, WIDTH, HEIGHT))
+                .and_then(|bytes| vexemu_overlays::Overlay::from_file(&bytes, WIDTH, HEIGHT))
                 .map_err(|why| {
                     log::warn!(target: "vexemu", "the overlay {}: {why}", path.display());
                 })

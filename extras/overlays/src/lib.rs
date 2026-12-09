@@ -3,8 +3,9 @@
 //! Real GCE Vectrex cartridges shipped with translucent colored plastic overlays that clipped in
 //! front of the monochrome white-phosphor CRT. This extra applies either:
 //! - built-in original geometric color-filter overlays (choice `1..`), or
-//! - player-supplied `.png` overlay images placed in the `overlays/` folder of the app's data
-//!   directory (`Values::Files`).
+//! - player-supplied `.ovr` (standard 540-wide little-endian ABGR4444 Vectrex overlay files) or
+//!   `.png` overlay images placed in the `overlays/` folder of the app's data directory
+//!   (`Values::Files`).
 //!
 //! Choice `0` (`"None"`) is the default and leaves `vexemu-core`'s pure monochrome P4 output
 //! untouched at zero runtime cost. Nothing in `crates/vexemu-core` depends on this crate; the app
@@ -117,6 +118,63 @@ impl Overlay {
             }
         }
         Some(Self { width, height, pixels })
+    }
+
+    /// Decode a player-supplied `.ovr` or `.png` overlay file and scale it to `width × height`.
+    ///
+    /// Automatically detects PNG files by magic header (`\x89PNG`) and treats raw 16-bit
+    /// 540-pixel-wide files (multiples of 1,080 bytes) as standard Vectrex `.ovr` overlays.
+    ///
+    /// # Errors
+    /// Returns an error message if the file format is unrecognized or malformed.
+    pub fn from_file(bytes: &[u8], width: usize, height: usize) -> Result<Self, String> {
+        if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            Self::from_png(bytes, width, height)
+        } else {
+            Self::from_ovr(bytes, width, height)
+        }
+    }
+
+    /// Decode a standard Vectrex `.ovr` file (raw 540-pixel-wide little-endian `ABGR4444`:
+    /// nibble 0 = R, nibble 1 = G, nibble 2 = B, nibble 3 = A) and scale to `width × height`.
+    ///
+    /// # Errors
+    /// Returns an error message if `bytes` is empty, not a multiple of `540 * 2` bytes, or has an
+    /// unreasonable height.
+    pub fn from_ovr(bytes: &[u8], width: usize, height: usize) -> Result<Self, String> {
+        const OVR_WIDTH: usize = 540;
+        const ROW_BYTES: usize = OVR_WIDTH * 2;
+        if width == 0 || height == 0 {
+            return Err("overlay target dimensions must be non-zero".into());
+        }
+        if bytes.is_empty() || !bytes.len().is_multiple_of(ROW_BYTES) {
+            return Err(format!(
+                "invalid .ovr overlay size {} bytes (expected a non-zero multiple of {ROW_BYTES})",
+                bytes.len()
+            ));
+        }
+        let src_h = bytes.len() / ROW_BYTES;
+        if !(64..=2048).contains(&src_h) {
+            return Err(format!(".ovr height {src_h} out of supported range"));
+        }
+
+        let mut pixels = vec![[255u8, 255, 255, 0]; width * height];
+        for y in 0..height {
+            let sy = (y * src_h) / height;
+            let row_off = sy * ROW_BYTES;
+            for x in 0..width {
+                let sx = (x * OVR_WIDTH) / width;
+                let off = row_off + sx * 2;
+                let lo = bytes[off];
+                let hi = bytes[off + 1];
+                let r = (lo & 0x0F) * 17;
+                let g = (lo >> 4) * 17;
+                let b = (hi & 0x0F) * 17;
+                let a = (hi >> 4) * 17;
+                pixels[y * width + x] = [r, g, b, a];
+            }
+        }
+        Ok(Self { width, height, pixels })
     }
 
     /// Decode a player-supplied `.png` file and scale it to `width × height`.
@@ -253,7 +311,22 @@ mod tests {
     }
 
     #[test]
+    fn ovr_abgr4444_overlay_decodes_scales_and_tints_vectors() {
+        // Build a synthetic 540x720 .ovr filled with translucent yellow (R=15, G=15, B=0, A=3 -> [0xFF, 0x30])
+        let mut ovr = vec![0u8; 540 * 720 * 2];
+        for px in ovr.as_chunks_mut::<2>().0 {
+            *px = [0xFF, 0x30];
+        }
+        let ov = Overlay::from_file(&ovr, 16, 16).unwrap();
+        let intensity = vec![200u8; 256];
+        let mut out = vec![0u8; 256 * 4];
+        ov.apply(&intensity, &mut out);
+        assert!(out[0] > 180 && out[1] > 180 && out[2] < 20 && out[3] == 0xFF);
+    }
+
+    #[test]
     fn invalid_png_overlay_returns_error() {
         assert!(Overlay::from_png(b"not a png", 360, 480).is_err());
+        assert!(Overlay::from_file(b"not valid", 360, 480).is_err());
     }
 }

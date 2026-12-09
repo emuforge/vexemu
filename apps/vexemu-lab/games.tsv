@@ -1,4 +1,41 @@
 # The releases that the lab runs (forge-sweep games.rs has the format). What identifies a
 # game is the SHA-1 of its raw cartridge ROM bytes.
 # Retail licensed GCE / Milton Bradley Vectrex cartridges only (the harness guides/rules.md).
-# Prototypes, betas, homebrew, test cartridges, and EXEC BIOS dumps are left out.
+# Prototypes, betas, samples, test cartridges, and EXEC BIOS dumps are left out.
+4a833e4869221f832dacb7ef0fb2997c870b7d7f	3d-crazy-coaster	usa-4a833e48	3D Crazy Coaster			
+1731e892da8945fe4945b43847d23960c581682a	3d-mine-storm	usa-1731e892	3D Mine Storm			
+9e5d23cb7ef111394e1804e105b6dd277c062df6	3d-narrow-escape	usa-9e5d23cb	3D Narrow Escape			
+71946be47debae89ad191ac382c2015d6a862072	animaction	usa-71946be4	AnimAction - Advanced Animation			
+eb76f860130f8cc87826fa931350467760511213	armor-attack	world-eb76f860	Armor Attack			
+8f35bac5e8e0fc4ad7291bbfe5ae6e693272de06	art-master	usa-8f35bac5	Art Master			
+3ff3fa4feda6d562dedff2a10cfa8679d8318044	bedlam	world-3ff3fa4f	Bedlam			
+9e2221ce5f75b49a084c284cc9db0df4cc8a62ea	berzerk	europe-rev2-9e2221ce	Berzerk			
+e4badd494ed548721328ef869d33ad70e3e522c9	berzerk	usa-e4badd49	Berzerk			
+60893dfada42cf50c94083d45ad5bd14d0c031c8	blitz-action-football	world-60893dfa	Blitz! - Action Football			
+aa1aa811c9ce5e19f43b78a6531cdd0e707337bd	blitz-action-football	world-alt-aa1aa811	Blitz! - Action Football			
+67f8513958c04e936b135740ed4ec6e6fa1763d5	clean-sweep	world-67f85139	Clean Sweep			
+56a7f277bf09f94461dda542c04c36266d838b86	cosmic-chasm	world-56a7f277	Cosmic Chasm			
+2b14de8069c11d9d96c36648595572ced2e98eb5	fortress-of-narzod	europe-rev2-2b14de80	Fortress of Narzod			
+286e061331289b031de33725a4966c379c1df47f	fortress-of-narzod	usa-europe-286e0613	Fortress of Narzod			
+0406c13952fb0bd6adc68298ae163ebc6160484c	heads-up-action-soccer	world-0406c139	Heads-Up - Action Soccer			
+a246f1d94a5b062b60784787a1d6d499b21c10cd	hyperchase-auto-race	world-a246f1d9	HyperChase - Auto Race			
+58aecc7fb1d26a22b09e9a13d845e4ed12e2449d	melody-master	usa-58aecc7f	Melody Master - Music Composition and Entertainment			
+5f00ed35f189357b4a16a190520166371ca57906	mine-storm	world-5f00ed35	Mine Storm			
+1fdcc6e54ae5177bc9cdc79ce616ae3401e5c229	mine-storm-ii	usa-rev2-1fdcc6e5	Mine Storm II			
+299841a116e59399af4e74ccae23ddfc078e007b	mr-boston-clean-sweep	usa-europe-299841a1	Mr. Boston Clean Sweep			
+87248dcd3db51c1ebf3f8e07e21ec021eec0b9be	polar-rescue	usa-87248dcd	Polar Rescue			
+8454d472435e7a6a4ca5fe129162480ca6e84b87	pole-position	usa-8454d472	Pole Position			
+9f5b0b5e6caf6d887d3637ace70ad6a6258b999d	pole-position	usa-alt-9f5b0b5e	Pole Position			
+22f7a490f6f7aaa31e892b03a85178af211f62e3	rip-off	world-22f7a490	Rip Off			
+38e38b5c60466146d4648f8929b5ce3a08dcbe0d	scramble	world-38e38b5c	Scramble			
+38072dc491d5c729c06f4c50bc310d361e0ff62a	solar-quest	world-38072dc4	Solar Quest			
+0c229dd12a55044681585f7fdabd37dbc1243b59	space-wars	world-0c229dd1	Space Wars			
+8bba6705e6f69f55ab6d105eac2fd5b0c0d16d9f	spike	world-8bba6705	Spike			
+2e8285061530ccadfa2d8d11c374ae244449ebfa	spinball	world-2e828506	Spinball			
+c9b79f1ba30dcbce5a068b606a97775cf863fe0a	star-castle	usa-c9b79f1b	Star Castle			
+d182eac5a54ffc642fcbe4a495c7c09f87b43585	star-ship	europe-1982-d182eac5	Star Ship			
+e98b0f2611cd167d8b279e5090fb2517a19d781c	star-ship	europe-1983-e98b0f26	Star Ship			
+3a2ee61316fb316d9e9efdf5ee405e813475b466	star-trek-the-motion-picture	usa-3a2ee613	Star Trek - The Motion Picture			
+d6b388b3951e34971c1b00c7fdf8dd00ad52df09	starhawk	world-d6b388b3	StarHawk			
+9681dc5d38a31cb0d0c6c3bd0fc76bfdde531cce	webwars	europe-webwarp-9681dc5d	WebWars			
+08e2df9f7769c16a4d730adf8d659f8ea4be7f9d	webwars	world-08e2df9f	WebWars			

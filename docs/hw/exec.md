@@ -49,6 +49,38 @@ without a valid GCE cartridge header).
 
 ## Known gaps and boundary findings
 
-- Initial clean-room implementation covers the documented public entry points above; routine
-  differences observed on real cartridges via `vexemu-dev --features firmware` will be recorded
-  here as each fix lands.
+The following findings were observed at the boundary across 12 retail cartridges using
+`vexemu-dev compare <rom> --firmware <developer-dump> --frames 1050` (`forge-firmware`) and fixed
+in `crates/vexemu-core/src/exec.rs`:
+
+- **`Read_Btns_Mask` (`$F1B4`) and `Read_Btns` (`$F1BA`):** Observed in *Armor Attack* (frame 842,
+  `A=$BB`), *Cosmic Chasm*, *Pole Position*, *Star Castle*, and *WebWars*: bit `1` in `A` masks
+  held buttons so only rising edges are reported (`raw & !(prev & mask)`), while `0` reports live
+  state. `Read_Btns` uses `mask = $FF`.
+- **`Clear_x_b_a` (`$F552`):** Observed in *Bedlam* (frame 780, `A=$7F, B=$05, X=$C8D4`),
+  *Cosmic Chasm*, *Spinball*, and *Star Castle*: fills `B + 1` bytes (not `B`) and leaves `B = 0`.
+- **`Add_Score_a` (`$F85E`) and `Add_Score_d` (`$F87C`):** Observed in *Scramble* (frame 792,
+  `D=$0010`), *Star Castle*, and *WebWars*: inputs are BCD digits, not binary (`$0010` adds 10,
+  not 16).
+- **`Rise_Run_Len` (`$F5FF`) and `Rise_Run_Y`/`Rise_Run_X` (`$F601`/`$F603`):** Observed in
+  *Armor Attack* (frame 889, `A=$07, B=$21 -> C836=$11, C83B=$07, B=$F9`) and *Star Castle*
+  (frame 721, `A=$7F, B=$10 -> C836=$10, C83B=$7F, B=$81`): `A` is velocity/length and `B` is
+  angle (`$F5FF` offsets angle by `-16`), storing `Vec_Angle` (`$C836`) and `Vec_RiseRun_Len`
+  (`$C83B`).
+- **Rotation and transform entries (`$F610`–`$F663`):** Observed across *Armor Attack* (`$F61F`
+  `Rot_VL_Mode_a` advancing `X`/`U` by 28 bytes), *Star Trek* (`$F613` `Rot_VL_Diff` with `B=$08`
+  advancing `X`/`U` by 18 bytes), *Bedlam* (`$F637` `Rot_VL_dft` rotating `Vec_Misc_Count+1` pairs
+  and clearing `$C823`), and *WebWars* (`$F65B` `Xform_Run_a` and `$F661` `Xform_Rise_a`).
+- **`Dec_Counters` (`$F563`):** Observed in *WebWars* (frame 670, `X=$C832, B=$01`): decrements
+  `B + 1` non-zero counters starting at `X` (not hardcoded `$C82E`).
+- **Register and RAM post-conditions:** `Init_OS` (`$F18B`, *Scramble*/*Spike*) leaves `DP = $D0`;
+  `Init_OS_RAM` (`$F164`, *Pole Position*) sets `Vec_Dot_Dwell = 5` and leaves `Vec_Text_HW` and
+  `Vec_Num_Players`/`Vec_Num_Game` zeroed; `DP_to_D0` (`$F1AA`) and `DP_to_C8` (`$F1AF`, *Bedlam*)
+  also load `A`; `Reset0Int` (`$F34A`, *Cosmic Chasm*) sets `DP = $D0`; `Draw_VL`/`Mov_Draw_VL`/
+  `Draw_Pat_VL` clear `Vec_Misc_Count` (`$C823 = 0`); `Do_Sound` (`$F289`, *Bedlam*) leaves
+  `A = $FF, X = shadow, U = $C84D`.
+- **Remaining guesses / open items:** `Select_Game` (`$F7A9`) currently steps immediately rather
+  than running a multi-second blocking menu loop; `Init_Music_chk` (`$F687`) and `Explosion_Snd`
+  (`$F92E`) play clean-room approximations whose internal RAM workspace layout still differs in
+  detail from GCE's EXEC; 3D Imager games (*3D Crazy Coaster*, *3D Mine Storm*, *3D Narrow Escape*)
+  await 3D Imager shutter-wheel hardware support.

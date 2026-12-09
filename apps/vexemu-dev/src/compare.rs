@@ -13,6 +13,7 @@ use vexemu_core::{CYCLES_PER_FRAME, Console, Controller, EXEC_SIZE, Input, Setti
 
 /// Known good Vectrex EXEC ROM SHA-1 digests (facts only; no ROM bytes are in this repository).
 const KNOWN_EXECS: &[Known] = &[
+    Known { sha1: "65d07426b520ddd3115d40f255511e0fd2e20ae7", name: "Vectrex EXEC (standard)" },
     Known {
         sha1: "ba13fb572f37d623b9b24e3d0a0c4b23920b039d",
         name: "Vectrex EXEC (rev 1 / standard)",
@@ -167,7 +168,7 @@ pub fn run_compare(
     detail: usize,
     only: Option<u32>,
 ) -> Result<(), String> {
-    let rom = std::fs::read(rom_path).map_err(|e| format!("{}: {e}", rom_path.display()))?;
+    let rom = forge_app::files::read_game(rom_path, &["vec", "bin", "rom"])?;
     let exec = load_external_exec(fw_path)?;
     let mut console = Console::from_bytes(&rom, Settings::default()).map_err(|e| e.to_string())?;
     console.install_external_exec(exec);

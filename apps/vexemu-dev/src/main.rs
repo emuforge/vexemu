@@ -104,7 +104,7 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
     }
 
     let rom_path = rom_path.ok_or("missing ROM path")?;
-    let rom = std::fs::read(&rom_path).map_err(|e| format!("{}: {e}", rom_path.display()))?;
+    let rom = forge_app::files::read_game(&rom_path, &["vec", "bin", "rom"])?;
     let mut console = Console::from_bytes(&rom, Settings::default()).map_err(|e| e.to_string())?;
 
     if let Some(fw) = fw_path {
@@ -202,7 +202,7 @@ fn cmd_verify(args: &[String]) -> Result<(), String> {
     let rom_path = args.first().ok_or("missing ROM path")?;
     let frames: usize =
         args.windows(2).find(|w| w[0] == "--frames").and_then(|w| w[1].parse().ok()).unwrap_or(120);
-    let rom = std::fs::read(rom_path).map_err(|e| format!("{rom_path}: {e}"))?;
+    let rom = forge_app::files::read_game(Path::new(rom_path), &["vec", "bin", "rom"])?;
 
     let mut a = Console::from_bytes(&rom, Settings::default()).map_err(|e| e.to_string())?;
     let mut b = Console::from_bytes(&rom, Settings::default()).map_err(|e| e.to_string())?;
@@ -225,7 +225,7 @@ fn cmd_reload(args: &[String]) -> Result<(), String> {
     let frames: usize =
         args.windows(2).find(|w| w[0] == "--frames").and_then(|w| w[1].parse().ok()).unwrap_or(120);
     let half = frames / 2;
-    let rom = std::fs::read(rom_path).map_err(|e| format!("{rom_path}: {e}"))?;
+    let rom = forge_app::files::read_game(Path::new(rom_path), &["vec", "bin", "rom"])?;
 
     let mut a = Console::from_bytes(&rom, Settings::default()).map_err(|e| e.to_string())?;
     for _ in 0..half {

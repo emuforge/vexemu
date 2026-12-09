@@ -307,8 +307,9 @@ pub fn try_exec_trap(console: &mut Console) -> Option<u32> {
             120
         }
         0xF18B => {
-            init_via(console);
+            // Init_OS calls Init_OS_RAM first, then Init_VIA (leaves DP = $D0).
             init_os_ram(console);
+            init_via(console);
             rts(console);
             160
         }
@@ -319,25 +320,31 @@ pub fn try_exec_trap(console: &mut Console) -> Option<u32> {
             24
         }
         0xF1AA => {
+            console.cpu.a = 0xD0;
             console.cpu.dp = 0xD0;
+            set_nz_a(console, 0xD0);
             rts(console);
-            10
+            13
         }
         0xF1AF => {
+            console.cpu.a = 0xC8;
             console.cpu.dp = 0xC8;
+            set_nz_a(console, 0xC8);
             rts(console);
-            10
+            13
         }
 
         // ---- Controllers (Buttons & Joysticks) ----
         0xF1B4 => {
+            // Read_Btns_Mask: A bit = 1 selects edge-triggered transitions; 0 selects live state.
             let mask = console.cpu.a;
             read_btns(console, mask);
             rts(console);
             90
         }
         0xF1BA => {
-            read_btns(console, 0x00);
+            // Read_Btns: all 8 buttons edge-triggered (mask = $FF).
+            read_btns(console, 0xFF);
             rts(console);
             90
         }
@@ -613,7 +620,8 @@ pub fn try_exec_trap(console: &mut Console) -> Option<u32> {
             c
         }
         0xF34A => {
-            // Reset0Int
+            // Reset0Int: sets DP = $D0 and zeros integrators.
+            console.cpu.dp = 0xD0;
             reset0ref(console);
             rts(console);
             30
@@ -761,9 +769,10 @@ pub fn try_exec_trap(console: &mut Console) -> Option<u32> {
             c
         }
         0xF3BC => {
-            // Mov_Draw_VL: count-1 in Vec_Misc_Count
+            // Mov_Draw_VL: count-1 in Vec_Misc_Count (cleared to 0 on exit)
             let cnt = usize::from(read_ram(console, VEC_MISC_COUNT));
             let c = mov_draw_vl(console, cnt);
+            write_ram(console, VEC_MISC_COUNT, 0);
             rts(console);
             c
         }
@@ -773,6 +782,7 @@ pub fn try_exec_trap(console: &mut Console) -> Option<u32> {
             let mut total = moveto_d(console, my, mx);
             let cnt = usize::from(read_ram(console, VEC_MISC_COUNT));
             total += draw_vl(console, cnt, 0xFF);
+            write_ram(console, VEC_MISC_COUNT, 0);
             rts(console);
             total
         }
@@ -784,6 +794,7 @@ pub fn try_exec_trap(console: &mut Console) -> Option<u32> {
             let cnt = read_mem(console, x);
             console.cpu.x = x.wrapping_add(1);
             let c = draw_vl(console, usize::from(cnt) + 1, 0xFF);
+            write_ram(console, VEC_MISC_COUNT, 0);
             rts(console);
             c
         }
@@ -793,6 +804,7 @@ pub fn try_exec_trap(console: &mut Console) -> Option<u32> {
             set_t1_scale(console, scale);
             let cnt = usize::from(read_ram(console, VEC_MISC_COUNT)) + 1;
             let c = draw_vl(console, cnt, 0xFF);
+            write_ram(console, VEC_MISC_COUNT, 0);
             rts(console);
             c
         }
@@ -804,6 +816,7 @@ pub fn try_exec_trap(console: &mut Console) -> Option<u32> {
             console.cpu.x = x.wrapping_add(2);
             set_t1_scale(console, scale);
             let c = draw_vl(console, usize::from(cnt) + 1, 0xFF);
+            write_ram(console, VEC_MISC_COUNT, 0);
             rts(console);
             c
         }
@@ -812,6 +825,7 @@ pub fn try_exec_trap(console: &mut Console) -> Option<u32> {
             let (cnt, scale) = (console.cpu.a, console.cpu.b);
             set_t1_scale(console, scale);
             let c = draw_vl(console, usize::from(cnt) + 1, 0xFF);
+            write_ram(console, VEC_MISC_COUNT, 0);
             rts(console);
             c
         }
@@ -819,6 +833,7 @@ pub fn try_exec_trap(console: &mut Console) -> Option<u32> {
             // Draw_VL_a: A = count-1
             let cnt = console.cpu.a;
             let c = draw_vl(console, usize::from(cnt) + 1, 0xFF);
+            write_ram(console, VEC_MISC_COUNT, 0);
             rts(console);
             c
         }
@@ -826,6 +841,7 @@ pub fn try_exec_trap(console: &mut Console) -> Option<u32> {
             // Draw_VL: count-1 in Vec_Misc_Count
             let cnt = usize::from(read_ram(console, VEC_MISC_COUNT)) + 1;
             let c = draw_vl(console, cnt, 0xFF);
+            write_ram(console, VEC_MISC_COUNT, 0);
             rts(console);
             c
         }
@@ -889,6 +905,7 @@ pub fn try_exec_trap(console: &mut Console) -> Option<u32> {
             let cnt = usize::from(read_ram(console, VEC_MISC_COUNT)) + 1;
             let pat = read_ram(console, VEC_PATTERN);
             let c = draw_vl(console, cnt, pat);
+            write_ram(console, VEC_MISC_COUNT, 0);
             rts(console);
             c
         }
@@ -962,23 +979,26 @@ pub fn try_exec_trap(console: &mut Console) -> Option<u32> {
             12 + count as u32 * 4
         }
         0xF552 => {
-            // Clear_x_b_a: fill B bytes at X with A (B=0 -> 256)
-            let count = if console.cpu.b == 0 { 256 } else { usize::from(console.cpu.b) };
+            // Clear_x_b_a: fill B+1 bytes at X with A (confirmed via Bedlam/Cosmic Chasm/Star Castle).
+            let count = usize::from(console.cpu.b) + 1;
             let fill = console.cpu.a;
             clear_mem(console, console.cpu.x, count, fill);
+            console.cpu.b = 0;
             rts(console);
             12 + count as u32 * 4
         }
         0xF55A => {
-            // Dec_3_Counters: decrement non-zero bytes at $C82E..=$C830
-            dec_counters(console, 3);
+            // Dec_3_Counters: decrement 3 non-zero bytes starting at $C82E
+            dec_counters(console, VEC_COUNTERS, 3);
+            console.cpu.b = 0xFF;
             rts(console);
             30
         }
         0xF563 => {
-            // Dec_Counters: decrement B+1 non-zero counters starting at $C82E
+            // Dec_Counters: decrement B+1 non-zero counters starting at X (confirmed via WebWars).
             let n = usize::from(console.cpu.b) + 1;
-            dec_counters(console, n.min(6));
+            dec_counters(console, console.cpu.x, n.min(16));
+            console.cpu.b = 0xFF;
             rts(console);
             14 + n as u32 * 8
         }
@@ -1048,10 +1068,12 @@ pub fn try_exec_trap(console: &mut Console) -> Option<u32> {
 
         // ---- Trig, Rotation & Vector Math ----
         0xF593 => {
-            // Rise_Run_Angle: A = dy, B = dx -> returns angle (0..=63) in A
+            // Rise_Run_Angle: A = dy, B = dx -> returns angle (0..=63) in A and B, stores Vec_Angle
             let (dy, dx) = (console.cpu.a as i8, console.cpu.b as i8);
             let ang = rise_run_angle(dy, dx);
             console.cpu.a = ang;
+            console.cpu.b = ang;
+            write_ram(console, VEC_ANGLE, ang);
             set_nz_a(console, ang);
             rts(console);
             80
@@ -1075,57 +1097,73 @@ pub fn try_exec_trap(console: &mut Console) -> Option<u32> {
             24
         }
         0xF5EF => {
-            // Get_Rise_Run: Vec_Angle -> sets Vec_Rise_Index, Vec_Run_Index
+            // Get_Rise_Run: Vec_Angle -> sets Vec_Rise_Index ($C839), Vec_Run_Index ($C837)
             let ang = read_ram(console, VEC_ANGLE);
             let s = sin_64(ang);
             let c = cos_64(ang);
-            write_ram(console, VEC_RISE_INDEX, s as u8);
-            write_ram(console, VEC_RISE_INDEX + 1, 0);
             write_ram(console, VEC_RUN_INDEX, c as u8);
             write_ram(console, VEC_RUN_INDEX + 1, 0);
+            write_ram(console, VEC_RISE_INDEX, s as u8);
+            write_ram(console, VEC_RISE_INDEX + 1, 0);
             rts(console);
             48
         }
         0xF5FF => {
-            // Rise_Run_Len: A = angle, B = length -> A = rise (sin*len/128), B = run (cos*len/128)
-            let ang = console.cpu.a;
-            let len = i32::from(console.cpu.b as i8);
-            let rise = ((i32::from(sin_64(ang)) * len) >> 7) as i8;
-            let run = ((i32::from(cos_64(ang)) * len) >> 7) as i8;
+            // Rise_Run_Len: A = velocity/length, B = angle -> shifts angle by -16 ($10), stores
+            // Vec_Angle and Vec_RiseRun_Len, returns A = rise (y), B = run (x).
+            // Confirmed via Armor Attack ($F5FF A=$07 B=$21 -> C836=$11, B=$F9).
+            let len = i32::from(console.cpu.a as i8);
+            let ang = console.cpu.b.wrapping_sub(16);
+            write_ram(console, VEC_ANGLE, ang);
+            write_ram(console, VEC_RISERUN_LEN, console.cpu.a);
+            let s = sin_64(ang);
+            let c = cos_64(ang);
+            write_ram(console, VEC_RISE_INDEX, s as u8);
+            write_ram(console, VEC_RUN_INDEX, c as u8);
+            let rise = ((i32::from(c) * len) / 127).clamp(-127, 127) as i8;
+            let run = ((-i32::from(s) * len) / 127).clamp(-127, 127) as i8;
             console.cpu.a = rise as u8;
             console.cpu.b = run as u8;
             rts(console);
-            52
+            120
         }
-        0xF601 => {
-            // Rise_Run_Y / Xform_Run
-            let a = console.cpu.a as i8;
-            let run = read_ram(console, VEC_RUN_INDEX) as i8;
-            let res = ((i32::from(a) * i32::from(run)) >> 7) as i8;
-            console.cpu.a = res as u8;
+        0xF601 | 0xF603 => {
+            // Rise_Run_Y ($F601) / Rise_Run_X ($F603): A = velocity/length, B = angle -> stores
+            // Vec_Angle = B, Vec_RiseRun_Len = A, returns A = rise (y), B = run (x).
+            // Confirmed via Star Castle ($F601 A=$7F B=$10 -> C836=$10, C83B=$7F, B=$81).
+            let len = i32::from(console.cpu.a as i8);
+            let ang = console.cpu.b;
+            write_ram(console, VEC_ANGLE, ang);
+            write_ram(console, VEC_RISERUN_LEN, console.cpu.a);
+            let s = sin_64(ang);
+            let c = cos_64(ang);
+            write_ram(console, VEC_RISE_INDEX, s as u8);
+            write_ram(console, VEC_RUN_INDEX, c as u8);
+            let rise = ((i32::from(c) * len) / 127).clamp(-127, 127) as i8;
+            let run = ((-i32::from(s) * len) / 127).clamp(-127, 127) as i8;
+            console.cpu.a = rise as u8;
+            console.cpu.b = run as u8;
             rts(console);
-            30
-        }
-        0xF603 => {
-            // Rise_Run_X / Xform_Rise
-            let a = console.cpu.a as i8;
-            let rise = read_ram(console, VEC_RISE_INDEX) as i8;
-            let res = ((i32::from(a) * i32::from(rise)) >> 7) as i8;
-            console.cpu.a = res as u8;
-            rts(console);
-            30
+            120
         }
         0xF610 => {
-            // Rot_VL_Mode: A = angle, X -> mode-packet source, U -> dest
+            // Rot_VL_ab: A = angle, B = count-1, X -> (y, x) pairs, U -> dst
             let ang = console.cpu.a;
-            let c = rot_vl_mode(console, ang);
+            let cnt = usize::from(console.cpu.b) + 1;
+            write_ram(console, VEC_ANGLE, ang);
+            let c = rot_vl_pairs(console, ang, cnt);
+            console.cpu.b = 0;
             rts(console);
             c
         }
         0xF613 => {
-            // Rot_VL_Pack: A = angle, X -> mode-packet source, U -> dest (same as Rot_VL_Mode)
+            // Rot_VL_Diff: A = angle, B = count-1, X -> (y, x) pairs, U -> dst
+            // Confirmed via Star Trek ($F613 B=$08 -> X += 18, U += 18).
             let ang = console.cpu.a;
-            let c = rot_vl_mode(console, ang);
+            let cnt = usize::from(console.cpu.b) + 1;
+            write_ram(console, VEC_ANGLE, ang);
+            let c = rot_vl_pairs(console, ang, cnt);
+            console.cpu.b = 0;
             rts(console);
             c
         }
@@ -1134,39 +1172,87 @@ pub fn try_exec_trap(console: &mut Console) -> Option<u32> {
             let ang = read_ram(console, VEC_ANGLE);
             let cnt = usize::from(read_ram(console, VEC_MISC_COUNT)) + 1;
             let c = rot_vl_pairs(console, ang, cnt);
+            write_ram(console, VEC_MISC_COUNT, 0);
             rts(console);
             c
         }
         0xF61F => {
-            // Rot_VL_ab: A = angle, B = count-1, X -> src, U -> dst
+            // Rot_VL_Mode_a: A = angle, X -> mode-packet (mode, y, x) list, U -> dst
+            // Confirmed via Armor Attack ($F61F A=$01 -> X += 28, U += 28).
             let ang = console.cpu.a;
-            let cnt = usize::from(console.cpu.b) + 1;
             write_ram(console, VEC_ANGLE, ang);
-            let c = rot_vl_pairs(console, ang, cnt);
+            let c = rot_vl_mode(console, ang);
+            console.cpu.b = 0;
             rts(console);
             c
         }
         0xF62B => {
-            // Rot_VL_Diff: A = angle, B = count-1, X -> src, U -> dst
-            let ang = console.cpu.a;
-            let cnt = usize::from(console.cpu.b) + 1;
-            let c = rot_vl_pairs(console, ang, cnt);
+            // Rot_VL_Mode: angle in Vec_Angle, X -> mode-packet list, U -> dst
+            let ang = read_ram(console, VEC_ANGLE);
+            let c = rot_vl_mode(console, ang);
+            console.cpu.b = 0;
             rts(console);
             c
+        }
+        0xF637 => {
+            // Rot_VL_dft: rotate Vec_Misc_Count+1 pairs from X to U using Vec_Angle, clear count
+            // Confirmed via Bedlam ($F637 C823=$02 -> X += 6, U += 6, C823 = 0).
+            let ang = read_ram(console, VEC_ANGLE);
+            let cnt = usize::from(read_ram(console, VEC_MISC_COUNT)) + 1;
+            let c = rot_vl_pairs(console, ang, cnt);
+            write_ram(console, VEC_MISC_COUNT, 0);
+            console.cpu.a = 0;
+            rts(console);
+            c
+        }
+        0xF65B => {
+            // Xform_Run_a: A = value -> stores Vec_RiseRun_Len ($C83B), returns (A * cos) >> 7
+            let val = console.cpu.a;
+            write_ram(console, VEC_RISERUN_LEN, val);
+            let run = read_ram(console, VEC_RUN_INDEX) as i8;
+            let res = ((i32::from(val as i8) * i32::from(run)) / 127).clamp(-127, 127) as i8;
+            console.cpu.a = res as u8;
+            set_nz_a(console, res as u8);
+            rts(console);
+            48
+        }
+        0xF65D => {
+            // Xform_Run: Vec_RiseRun_Len * cos >> 7 -> A
+            let val = read_ram(console, VEC_RISERUN_LEN) as i8;
+            let run = read_ram(console, VEC_RUN_INDEX) as i8;
+            let res = ((i32::from(val) * i32::from(run)) / 127).clamp(-127, 127) as i8;
+            console.cpu.a = res as u8;
+            set_nz_a(console, res as u8);
+            rts(console);
+            44
+        }
+        0xF661 => {
+            // Xform_Rise_a: A = value -> stores Vec_RiseRun_Len ($C83B), returns (A * sin) >> 7
+            let val = console.cpu.a;
+            write_ram(console, VEC_RISERUN_LEN, val);
+            let rise = read_ram(console, VEC_RISE_INDEX) as i8;
+            let res = ((i32::from(val as i8) * i32::from(rise)) / 127).clamp(-127, 127) as i8;
+            console.cpu.a = res as u8;
+            set_nz_a(console, res as u8);
+            rts(console);
+            48
+        }
+        0xF663 => {
+            // Xform_Rise: Vec_RiseRun_Len * sin >> 7 -> A
+            let val = read_ram(console, VEC_RISERUN_LEN) as i8;
+            let rise = read_ram(console, VEC_RISE_INDEX) as i8;
+            let res = ((i32::from(val) * i32::from(rise)) / 127).clamp(-127, 127) as i8;
+            console.cpu.a = res as u8;
+            set_nz_a(console, res as u8);
+            rts(console);
+            44
         }
 
         // ---- Game Option Select, Score & Collision ----
         0xF7A9 => {
-            // Select_Game: A = max players (1..2), B = max game number (1..N)
-            // Sets Vec_Num_Players ($C879) and Vec_Num_Game ($C87A).
-            let max_p = console.cpu.a.max(1);
-            let max_g = console.cpu.b.max(1);
-            let p = read_ram(console, VEC_NUM_PLAYERS).clamp(1, max_p);
-            let g = read_ram(console, VEC_NUM_GAME).clamp(1, max_g);
-            write_ram(console, VEC_NUM_PLAYERS, p);
-            write_ram(console, VEC_NUM_GAME, g);
-            // Wait briefly for button release/start or advance immediately on B4/B1 so automated
-            // runs and players both enter the game smoothly.
+            // Select_Game: A = max players (0..=2), B = max game number (0..=N)
+            let max_p = console.cpu.a;
+            let max_g = console.cpu.b;
             let c = select_game_step(console, max_p, max_g);
             rts(console);
             c
@@ -1178,15 +1264,16 @@ pub fn try_exec_trap(console: &mut Console) -> Option<u32> {
             40
         }
         0xF85E => {
-            // Add_Score_a: A = unsigned binary byte (0..=255), X -> 6-byte ASCII score
-            let add = u32::from(console.cpu.a);
+            // Add_Score_a: A = 2-digit BCD byte (00..99), X -> 6-byte ASCII score
+            let add = bcd_to_u32(u16::from(console.cpu.a));
             add_score(console, console.cpu.x, add);
             rts(console);
             64
         }
         0xF87C => {
-            // Add_Score_d: D = unsigned 16-bit binary (0..=65535), X -> 6-byte ASCII score
-            let add = u32::from(console.cpu.d());
+            // Add_Score_d: D = 4-digit BCD word (0000..9999), X -> 6-byte ASCII score
+            // Confirmed via Scramble ($F87C D=$0010 -> adds 10, not 16).
+            let add = bcd_to_u32(console.cpu.d());
             add_score(console, console.cpu.x, add);
             rts(console);
             80
@@ -1333,8 +1420,14 @@ fn exec_cold_start(console: &mut Console) -> u32 {
 
 fn exec_warm_start(console: &mut Console) -> u32 {
     console.cpu.s = VEC_DEFAULT_STK;
-    init_via(console);
     init_os_ram(console);
+    init_via(console);
+    // Warm-boot defaults expected by cartridges after EXEC title screen:
+    write_ram(console, VEC_TEXT_HEIGHT, (-8i8) as u8);
+    write_ram(console, VEC_TEXT_WIDTH, 0x48);
+    write_ram(console, VEC_0REF_ENABLE, 0x01);
+    write_ram(console, VEC_NUM_PLAYERS, 1);
+    write_ram(console, VEC_NUM_GAME, 1);
     clear_sound(console);
 
     // Install safe RTI stubs at RAM interrupt jump vectors ($CBF2..=$CBFD).
@@ -1413,27 +1506,17 @@ fn init_via(console: &mut Console) {
 fn init_os_ram(console: &mut Console) {
     console.cpu.dp = 0xC8;
     clear_mem(console, 0xC800, 0x80, 0x00);
-    // Default PRNG seed pointer & non-zero seed
+    // Confirmed via Pole Position ($F164): seed pointer = $C87D, initial seed = [3, 0, 0],
+    // dot dwell = 5, default joystick mux enables [1, 3, 5, 7], 50 Hz refresh = [$30, $75].
     write_ram16(console, VEC_SEED_PTR, VEC_RANDOM_SEED);
-    write_ram(console, VEC_RANDOM_SEED, 0x5A);
-    write_ram(console, VEC_RANDOM_SEED + 1, 0xA5);
-    write_ram(console, VEC_RANDOM_SEED + 2, 0x3C);
-    // Default joystick mux enables (P1 X/Y, P2 X/Y)
+    write_ram(console, VEC_RANDOM_SEED, 0x03);
     write_ram(console, VEC_JOY_MUX_1_X, 1);
     write_ram(console, VEC_JOY_MUX_1_X + 1, 3);
     write_ram(console, VEC_JOY_MUX_1_X + 2, 5);
     write_ram(console, VEC_JOY_MUX_1_X + 3, 7);
-    // Default 50 Hz refresh rate: 30,000 cycles ($7530 -> stored $30, $75 at $C83D)
     write_ram(console, VEC_RFRSH, 0x30);
     write_ram(console, VEC_RFRSH + 1, 0x75);
-    // Default text size, dot dwell, 0Ref enable, player/game count
-    write_ram(console, VEC_TEXT_HEIGHT, (-8i8) as u8);
-    write_ram(console, VEC_TEXT_WIDTH, 0x48);
-    write_ram(console, VEC_DOT_DWELL, 0x28);
-    write_ram(console, VEC_0REF_ENABLE, 0x01);
-    write_ram(console, VEC_NUM_PLAYERS, 1);
-    write_ram(console, VEC_NUM_GAME, 1);
-    // Initialize T2 refresh timer immediately
+    write_ram(console, VEC_DOT_DWELL, 0x05);
     set_refresh(console);
 }
 
@@ -1467,15 +1550,18 @@ fn exec_wait_recal(console: &mut Console) -> u32 {
 // ---- Controllers ----
 
 fn read_btns(console: &mut Console, mask: u8) {
-    // Read active-LOW AY-3-8912 Port A (R14) via VIA -> invert to active-HIGH.
+    // Read active-LOW AY-3-8912 Port A (R14) -> invert to active-HIGH.
+    // Confirmed via Armor Attack/Cosmic Chasm/Pole Position ($F1B4): a 1 bit in `mask` selects
+    // rising-edge transitions (`raw & !prev`), while a 0 bit reports live held state (`raw`).
     let raw = !console.audio.psg_reg(14);
     let prev = read_ram(console, VEC_BTN_STATE);
     write_ram(console, VEC_PREV_BTNS, prev);
     write_ram(console, VEC_BTN_STATE, raw);
-    // Bits with mask=1 report live state; bits with mask=0 report rising edges only.
-    let trans = (raw & !prev) | (raw & mask);
+    let trans = raw & !(prev & mask);
     write_ram(console, VEC_BUTTONS, trans);
     console.cpu.a = trans;
+    console.cpu.b = 0;
+    console.cpu.x = VEC_JOY_RESLTN;
     for bit in 0..8u8 {
         let val = if (trans & (1 << bit)) != 0 { 0x01 } else { 0x00 };
         write_ram(console, VEC_BUTTON_1_1 + u16::from(bit), val);
@@ -1562,6 +1648,9 @@ fn do_sound(console: &mut Console, shadow_base: u16) {
             sound_byte_raw(console, reg, work_val);
         }
     }
+    console.cpu.a = 0xFF;
+    console.cpu.x = shadow_base;
+    console.cpu.u = VEC_MUSIC_WORK + 14;
 }
 
 fn init_music_chk(console: &mut Console) {
@@ -1899,9 +1988,9 @@ fn rasterize_text_at_beam(console: &mut Console, text: &[u8]) -> u32 {
     via_w(console, 0xC, 0xCE); // Release ~ZERO
 
     for row in 0..7i32 {
-        // Position beam at left edge of this raster row.
+        // Position beam at left edge of this raster row (scaled to match 7-row Vectrex text).
         console.vector.x = start_x;
-        console.vector.y = start_y + i32::from(y_step) * row * 32;
+        console.vector.y = start_y + i32::from(y_step) * row * 20;
 
         // Zero Y velocity, set X velocity = text width, pull PB7 LOW (~RAMP active).
         via_w(console, 0x1, 0x00);
@@ -2020,12 +2109,12 @@ fn move_mem(console: &mut Console, src: u16, dst: u16, count: usize) {
     }
 }
 
-fn dec_counters(console: &mut Console, count: usize) {
+fn dec_counters(console: &mut Console, base: u16, count: usize) {
     for i in 0..count {
-        let addr = VEC_COUNTERS + i as u16;
-        let v = read_ram(console, addr);
+        let addr = base.wrapping_add(i as u16);
+        let v = read_mem(console, addr);
         if v > 0 {
-            write_ram(console, addr, v - 1);
+            write_mem(console, addr, v - 1);
         }
     }
 }
@@ -2110,14 +2199,12 @@ fn rot_vl_mode(console: &mut Console, angle: u8) -> u32 {
 }
 
 fn select_game_step(console: &mut Console, max_players: u8, max_games: u8) -> u32 {
-    // Draw a clean one-frame player/game selection prompt and handle B1/B2/B4 changes.
-    // To keep games playable without blocking inside a single EXEC call for seconds, we
-    // honor live button presses and return immediately once B4 is pressed (or with default
-    // 1P/Game 1 after drawing the option banner).
-    read_btns(console, 0x00);
+    read_btns(console, 0xFF);
     let pressed = read_ram(console, VEC_BUTTONS);
-    let mut p = read_ram(console, VEC_NUM_PLAYERS).clamp(1, max_players);
-    let mut g = read_ram(console, VEC_NUM_GAME).clamp(1, max_games);
+    let mut p =
+        if max_players == 0 { 0 } else { read_ram(console, VEC_NUM_PLAYERS).clamp(1, max_players) };
+    let mut g =
+        if max_games == 0 { 0 } else { read_ram(console, VEC_NUM_GAME).clamp(1, max_games) };
     if (pressed & 0x01) != 0 && max_players > 1 {
         p = if p >= max_players { 1 } else { p + 1 };
     }
@@ -2128,13 +2215,26 @@ fn select_game_step(console: &mut Console, max_players: u8, max_games: u8) -> u3
     write_ram(console, VEC_NUM_GAME, g);
     set_intensity(console, 0x6F);
     reset0ref(console);
-    let label = [b'P', b'L', b'A', b'Y', b'E', b'R', b' ', b'0' + p];
-    draw_string_slice(console, 24, -48, &label);
-    reset0ref(console);
-    let g_label = [b'G', b'A', b'M', b'E', b' ', b'0' + (g % 10)];
-    draw_string_slice(console, -8, -40, &g_label);
-    reset0ref(console);
+    if max_players > 0 {
+        let label = [b'P', b'L', b'A', b'Y', b'E', b'R', b' ', b'0' + (p % 10)];
+        draw_string_slice(console, 24, -48, &label);
+        reset0ref(console);
+    }
+    if max_games > 0 {
+        let g_label = [b'G', b'A', b'M', b'E', b' ', b'0' + (g % 10)];
+        draw_string_slice(console, -8, -40, &g_label);
+        reset0ref(console);
+    }
     200
+}
+
+#[inline]
+const fn bcd_to_u32(bcd: u16) -> u32 {
+    let d3 = ((bcd >> 12) & 0x0F) as u32;
+    let d2 = ((bcd >> 8) & 0x0F) as u32;
+    let d1 = ((bcd >> 4) & 0x0F) as u32;
+    let d0 = (bcd & 0x0F) as u32;
+    d3 * 1000 + d2 * 100 + d1 * 10 + d0
 }
 
 fn clear_score(console: &mut Console, addr: u16) {
@@ -2253,13 +2353,13 @@ mod tests {
     fn add_score_and_compare_score_handle_carry_and_leading_zeros() {
         let mut console = Console::from_bytes(&[0u8; 4096], Settings::default()).unwrap();
         clear_score(&mut console, 0xC900);
-        add_score(&mut console, 0xC900, 125);
-        add_score(&mut console, 0xC900, 900);
+        add_score(&mut console, 0xC900, bcd_to_u32(0x0125));
+        add_score(&mut console, 0xC900, bcd_to_u32(0x0900));
         let got: [u8; 7] = std::array::from_fn(|i| read_ram(&console, 0xC900 + i as u16));
         assert_eq!(&got, b"  1025\x80");
 
         clear_score(&mut console, 0xC910);
-        add_score(&mut console, 0xC910, 500);
+        add_score(&mut console, 0xC910, bcd_to_u32(0x0500));
         assert_eq!(compare_score(&console, 0xC900, 0xC910), 1);
         assert_eq!(compare_score(&console, 0xC910, 0xC900), 2);
         assert_eq!(compare_score(&console, 0xC900, 0xC900), 0);

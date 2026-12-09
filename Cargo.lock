@@ -2414,6 +2414,7 @@ dependencies = [
 name = "vexemu-dev"
 version = "0.1.0"
 dependencies = [
+ "forge-app",
  "forge-firmware",
  "vex-m6809",
  "vexemu-core",
