@@ -13,3 +13,4 @@
 # Hardware and formats
 
 - [The hardware](hw/README.md)
+  - [MC68A09 CPU](hw/cpu.md)

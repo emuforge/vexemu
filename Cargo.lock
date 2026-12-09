@@ -3,5 +3,17 @@
 version = 4
 
 [[package]]
+name = "forge-state"
+version = "0.1.0"
+source = "git+https://github.com/emuforge/forge?rev=9acc346ac0fef225291496e480fd5d2757222bb9#9acc346ac0fef225291496e480fd5d2757222bb9"
+
+[[package]]
+name = "vex-m6809"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
 name = "vexemu-core"
 version = "0.1.0"
