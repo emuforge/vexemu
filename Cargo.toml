@@ -1,0 +1,41 @@
+[workspace]
+resolver = "3"
+# Owner-added extras (extras/overlays) join the workspace when created, and the app
+# enables them by default behind a Cargo feature so anyone can still build without them.
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MPL-2.0"
+repository = "https://github.com/emuforge/vexemu"
+homepage = "https://emuforge.org/emulators/vexemu/"
+# Released as binaries from GitHub, not as crates.
+publish = false
+
+[workspace.dependencies]
+# Shared chips and front-end crates from emuforge/forge, pinned to a commit.
+forge-state = { git = "https://github.com/emuforge/forge", rev = "9acc346ac0fef225291496e480fd5d2757222bb9" }
+forge-app = { git = "https://github.com/emuforge/forge", rev = "9acc346ac0fef225291496e480fd5d2757222bb9" }
+forge-ym2149 = { git = "https://github.com/emuforge/forge", rev = "9acc346ac0fef225291496e480fd5d2757222bb9" }
+forge-firmware = { git = "https://github.com/emuforge/forge", rev = "9acc346ac0fef225291496e480fd5d2757222bb9" }
+forge-libretro = { git = "https://github.com/emuforge/forge", rev = "9acc346ac0fef225291496e480fd5d2757222bb9" }
+forge-wasm = { git = "https://github.com/emuforge/forge", rev = "9acc346ac0fef225291496e480fd5d2757222bb9" }
+forge-sweep = { git = "https://github.com/emuforge/forge", rev = "9acc346ac0fef225291496e480fd5d2757222bb9" }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+undocumented_unsafe_blocks = "deny"
+
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+debug = "line-tables-only"

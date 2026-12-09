@@ -1,0 +1,57 @@
+# vexemu: rules for agents and humans
+
+vexemu is a GCE Vectrex emulator core in Rust, part of
+[emuforge](https://emuforge.org). Start from the
+[harness](https://github.com/emuforge/harness): it has
+[the ten commandments](https://github.com/emuforge/harness/blob/main/guides/commandments.md)
+that every core keeps, the
+[spec](https://github.com/emuforge/harness/blob/main/guides/spec.md) every
+emulator meets, the
+[rules](https://github.com/emuforge/harness/blob/main/guides/rules.md), how an
+emulator is
+[written from scratch](https://github.com/emuforge/harness/blob/main/guides/from-scratch.md),
+[how firmware is replaced](https://github.com/emuforge/harness/blob/main/guides/firmware.md),
+and how
+[cores and front ends](https://github.com/emuforge/harness/blob/main/guides/frontends.md)
+work together. They all hold here. MUST, SHOULD and MAY are used as in RFC 2119.
+
+- **From-scratch boundary (MPL-2.0):** vexemu is our own implementation, written from public
+  hardware documentation, chip data sheets, tests, and black-box game observations. **Do NOT read
+  the source code of any other Vectrex or 6809 emulator** (VecX, ParaJVE, Vide, MAME, etc., in any
+  language or HDL), and **do NOT read disassemblies or listings of GCE's EXEC ROM**.
+- `docs/status.md` says what works, `docs/features.md` which features there are,
+  and `ROADMAP.md` what comes next. Keep them true.
+- `ATTRIBUTION.md` records every public source and tool used.
+
+## Code
+
+- Every crate has `#![forbid(unsafe_code)]`. A crate that cannot is named here,
+  with the reason (`apps/vexemu` uses `#![deny(unsafe_code)]` only for Android's `#[unsafe(no_mangle)]`
+  `android_main`), and each `unsafe` block says why it is sound.
+- `crates/vexemu-core` is a pure, deterministic, stepped core with no window, sound device,
+  gamepad, thread, file I/O, or front-end code. It has no dependency on any extra.
+- `extras/overlays` is an owner-added extra (`vexemu-overlays`): it is a workspace member and
+  enabled in `apps/vexemu` (and `vexemu-libretro`/`vexemu-wasm`) by default behind the `overlays`
+  Cargo feature, defaulting to `None` (pure monochrome P4 vector display) so standard measurements
+  and `vexemu-lab` run with zero overlay overhead.
+- Savestates use `forge-state` with versioned sections and layout tests.
+- Emulate the hardware. Never recognise a game in `crates/vexemu-core` to treat it specially.
+- **What the console itself runs is ours.** Our built-in EXEC ROM replacement (`$F000–$FFFF`, plus
+  clean boot/no-cartridge handling; built-in *Mine Storm* is omitted) is written in source from
+  public documentation and observed cartridge calls. Every change to the EXEC replacement records
+  what was seen in comments, commits, and `docs/hw/exec.md`.
+- `//!` on every module and `///` on every public item. Comments say what is true now.
+
+## Tests
+
+- Named as a sentence that must be true. A fix has a test that fails without it.
+  No test is weakened to make a check pass.
+- Tests that need a person's own game pass, with a printed note, when it is not there.
+
+## Working
+
+- Commit each milestone as it is built (scaffold and license, CPU/bus, each hardware subsystem
+  with its `docs/hw/` page, EXEC replacement, app/extras/lab/packages, game fixes, and each
+  optimization pass) once its tests pass. Never squash into a single commit.
+- `tools/check.sh` MUST pass before every push.
+- No AI attribution lines in commits. No comparison with another project.

@@ -1,0 +1,53 @@
+# Features
+
+vexemu has the
+[base](https://github.com/emuforge/harness/blob/main/guides/commandments.md#the-base)
+that every emuforge core has, and emulates the GCE Vectrex's hardware. **State** is
+*done*, *planned*, or *not for this console* with the reason.
+
+## The base
+
+| Feature | State |
+|---|---|
+| One binary with standard wrapping: standalone, `--core`, C API and libretro | planned |
+| A game from its file on the command line, and the base's options | planned |
+| The menu overlay, from forge: pause, savestates, controls, settings, reset and quit | planned |
+| Window and fullscreen, aspect ratio, VSync, frame rate on screen, screenshots | planned |
+| Sound and volume | planned |
+| Gamepads on every port, plugged in at any time, and the keyboard | planned |
+| Standard button mapping, with every control able to be mapped again | planned |
+| The console's own saves | not for this console (retail Vectrex cartridges have no battery RAM) |
+| Ten savestate slots for each game, with pictures, and starting from a state | planned |
+| Settings kept between runs, and changed while a game runs | planned |
+| Rewind and fast forward, from forge (stepped core) | planned |
+| 3D picture options (render scale, FXAA, anisotropic filtering) | not for this console (2D analog vector CRT) |
+| Widescreen setting | not for this console (fixed 3:4 portrait CRT) |
+| Rumble | not for this console |
+| Disc or disk drive speed | not for this console (cartridges only) |
+| CPU execution mode choice | not for this console (1.5 MHz 6809 interpreter) |
+| Host performance profile | not for this console (low CPU cost) |
+
+## The console's hardware
+
+| Hardware | State |
+|---|---|
+| Cartridge files (`.vec`, `.bin`, `.rom`, headerless; `.zip` via `forge-app`) | planned |
+| Timing standard (1.5 MHz E-clock, 50 Hz nominal refresh; Vectrex was hardware-identical worldwide) | planned |
+| Standard cartridges up to 32 KB (`$0000–$7FFF`) | planned |
+| 64 KB bankswitched cartridges via VIA `PB6` | planned |
+| Two 4-button analog-joystick controllers (Ports 1 and 2) | planned |
+| Built-in EXEC BIOS replacement (`$F000–$FFFF`, omitting copyrighted *Mine Storm*) | planned |
+| Light Pen accessory | planned |
+| 3D Imager color shutter wheel accessory | planned |
+
+## Extras
+
+Everything else is an
+[extra](https://github.com/emuforge/harness/blob/main/guides/commandments.md#extras):
+an optional crate that plugs in.
+
+- **`extras/overlays` (`vexemu-overlays`):** Pluggable translucent CRT screen-overlay extra
+  (enabled by default in `apps/vexemu`, `vexemu-libretro`, and `vexemu-wasm` behind the `overlays`
+  Cargo feature; defaults to `None` so core output and lab sweeps stay pure monochrome P4 vector).
+  Provides built-in geometric color-filter overlays and loads player-supplied `.png` overlays from
+  the app's `overlays/` data folder.

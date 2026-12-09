@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=vexemu
+Comment=GCE Vectrex emulator
+Exec=vexemu %f
+Icon=vexemu
+Terminal=false
+Categories=Game;Emulator;
