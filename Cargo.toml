@@ -2,7 +2,7 @@
 resolver = "3"
 # Owner-added extras (extras/overlays) join the workspace when created, and the app
 # enables them by default behind a Cargo feature so anyone can still build without them.
-members = ["crates/*"]
+members = ["crates/*", "apps/*"]
 
 [workspace.package]
 version = "0.1.0"

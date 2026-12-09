@@ -7,3 +7,4 @@ How each part of the GCE Vectrex works and how `vexemu-core` implements it:
 - [Analog vector display and phosphor CRT](vector.md)
 - [Sound and controllers](sound.md)
 - [Cartridges and memory map](cartridge.md)
+- [Built-in EXEC BIOS replacement](exec.md)

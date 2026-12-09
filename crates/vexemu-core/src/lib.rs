@@ -8,6 +8,7 @@
 
 pub mod audio;
 pub mod cartridge;
+pub mod exec;
 pub mod input;
 pub mod vector;
 pub mod via;
@@ -69,17 +70,11 @@ pub struct Console {
     next_irq_cycle: u64,
     /// Power-on settings.
     settings: Settings,
-}
-
-/// Temporary minimal reset-only EXEC stub used until the full clean-room EXEC module lands.
-fn default_exec_stub() -> Box<[u8; EXEC_SIZE]> {
-    let mut rom = Box::new([0x12u8; EXEC_SIZE]); // NOP fill
-    // Reset vector ($FFFE-$FFFF -> $F000): simple idle loop (BRA -2)
-    rom[0x1000] = 0x20;
-    rom[0x1001] = 0xFE;
-    rom[0x1FFE] = 0xF0;
-    rom[0x1FFF] = 0x00;
-    rom
+    /// Optional record of addresses read as data from `$E000–$FFFF` (when `record_exec_reads` is
+    /// set by `vexemu-dev --features firmware` for `forge-firmware` boundary masking).
+    exec_data_reads: Vec<u32>,
+    /// True only while `vexemu-dev --features firmware` is recording ROM data reads.
+    record_exec_reads: bool,
 }
 
 impl Console {
@@ -101,7 +96,7 @@ impl Console {
             vector: VectorDisplay::new(),
             audio: Audio::new(),
             ram: [settings.ram_fill; RAM_SIZE],
-            exec_rom: default_exec_stub(),
+            exec_rom: exec::build_exec_rom(),
             external_exec: false,
             cartridge,
             input: Input::default(),
@@ -109,6 +104,8 @@ impl Console {
             synced_cycle: 0,
             next_irq_cycle: u64::MAX,
             settings,
+            exec_data_reads: Vec::new(),
+            record_exec_reads: false,
         };
         console.reset();
         console
@@ -120,6 +117,31 @@ impl Console {
         self.exec_rom = rom;
         self.external_exec = true;
         self.reset();
+    }
+
+    /// Switch from an external developer EXEC ROM to our built-in replacement in place without
+    /// resetting CPU, RAM, or peripheral state (used by `forge-firmware` call-by-call comparison).
+    pub fn switch_to_builtin_exec(&mut self) {
+        self.exec_rom = exec::build_exec_rom();
+        self.external_exec = false;
+    }
+
+    /// Enable or disable recording of data reads from `$E000–$FFFF` (for `forge-firmware`).
+    pub fn set_record_exec_reads(&mut self, enable: bool) {
+        self.record_exec_reads = enable;
+        self.exec_data_reads.clear();
+    }
+
+    /// Drain recorded data-read addresses from `$E000–$FFFF` since the last drain.
+    pub fn take_exec_data_reads(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.exec_data_reads)
+    }
+
+    /// Read one byte from the currently installed EXEC ROM (`addr` in `$E000..=$FFFF`), for
+    /// `forge-firmware` internal masking (never printed or logged).
+    #[must_use]
+    pub fn exec_rom_byte(&self, addr: u16) -> u8 {
+        if addr >= 0xE000 { self.exec_rom[usize::from(addr - 0xE000)] } else { 0xFF }
     }
 
     /// Returns `true` if an external developer EXEC ROM is active.
@@ -178,12 +200,16 @@ impl Console {
         self.synced_cycle = 0;
     }
 
-    /// Step a single MC6809 instruction and return the E-cycles consumed.
+    /// Step a single MC6809 instruction (or built-in EXEC routine) and return E-cycles consumed.
     pub fn step_instruction(&mut self) -> u32 {
         // Only catch up VIA/IRQ before the instruction if we have reached `next_irq_cycle`.
         if self.cycle >= self.next_irq_cycle {
             self.sync_peripherals();
             self.cpu.set_irq(self.via.irq_pending());
+        }
+
+        if let Some(cycles) = exec::try_exec_trap(self) {
+            return cycles;
         }
 
         let mut cpu = self.cpu.clone();
@@ -195,30 +221,29 @@ impl Console {
         cycles
     }
 
-    /// Run one nominal 50 Hz frame (30,000 E-clock cycles), updating audio and framebuffer.
-    pub fn run_frame(&mut self, input: Input) {
+    /// Prepare audio and vector buffers for instruction-stepped frame execution (used by dev tools).
+    pub fn begin_frame_step(&mut self, input: Input) -> u64 {
         self.input = input;
         self.audio.set_port_a(input.port_a_buttons());
         self.audio.begin_frame();
         self.vector.begin_frame();
+        self.cycle + u64::from(CYCLES_PER_FRAME)
+    }
 
-        let target = self.cycle + u64::from(CYCLES_PER_FRAME);
-        while self.cycle < target {
-            if self.cycle >= self.next_irq_cycle {
-                self.sync_peripherals();
-                self.cpu.set_irq(self.via.irq_pending());
-            }
-            let mut cpu = self.cpu.clone();
-            {
-                let mut bus = SystemBus { console: self };
-                cpu.step(&mut bus);
-            }
-            self.cpu = cpu;
-        }
-
+    /// Finalize an instruction-stepped frame, catching up peripherals and rasterizing vectors.
+    pub fn finish_frame_step(&mut self) {
         self.sync_peripherals();
         self.cpu.set_irq(self.via.irq_pending());
         self.vector.finish_frame();
+    }
+
+    /// Run one nominal 50 Hz frame (30,000 E-clock cycles), updating audio and framebuffer.
+    pub fn run_frame(&mut self, input: Input) {
+        let target = self.begin_frame_step(input);
+        while self.cycle < target {
+            self.step_instruction();
+        }
+        self.finish_frame_step();
     }
 
     /// Catch up VIA timers, Shift Register, vector beam, and AY-3-8912 audio to `self.cycle`.
@@ -328,7 +353,32 @@ impl Bus for SystemBus<'_> {
                 };
                 val
             }
+            0xE000..=0xFFFF => {
+                let b = self.console.exec_rom[usize::from(addr - 0xE000)];
+                if self.console.record_exec_reads {
+                    self.console.exec_data_reads.push(u32::from(addr));
+                }
+                b
+            }
+            _ => 0xFF,
+        }
+    }
+
+    #[inline]
+    fn fetch(&mut self, addr: u16) -> u8 {
+        self.console.cycle += 1;
+        match addr {
+            0x0000..=0x7FFF => self.console.cartridge.read(addr, self.console.via.pb6_high()),
+            0xC800..=0xCFFF => self.console.ram[usize::from(addr & 0x03FF)],
             0xE000..=0xFFFF => self.console.exec_rom[usize::from(addr - 0xE000)],
+            0xD000..=0xD7FF => {
+                self.console.sync_peripherals();
+                self.console.via.read(
+                    (addr & 0x000F) as u8,
+                    &mut self.console.audio,
+                    &self.console.input,
+                )
+            }
             _ => 0xFF,
         }
     }

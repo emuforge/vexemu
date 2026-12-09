@@ -53,6 +53,15 @@ pub trait Bus {
     /// Read one byte from `addr` (1 E-clock cycle).
     fn read(&mut self, addr: u16) -> u8;
 
+    /// Fetch an instruction opcode or immediate byte from `addr` (1 E-clock cycle).
+    ///
+    /// Defaults to [`Bus::read`]; buses that distinguish code fetches from data reads (such as
+    /// `forge-firmware` boundary watchers) may override this method.
+    #[inline]
+    fn fetch(&mut self, addr: u16) -> u8 {
+        self.read(addr)
+    }
+
     /// Write one byte `val` to `addr` (1 E-clock cycle).
     fn write(&mut self, addr: u16, val: u8);
 
@@ -257,7 +266,7 @@ impl Cpu {
 
     #[inline]
     fn fetch8(&mut self, bus: &mut impl Bus) -> u8 {
-        let v = bus.read(self.pc);
+        let v = bus.fetch(self.pc);
         self.pc = self.pc.wrapping_add(1);
         v
     }

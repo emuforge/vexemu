@@ -1,0 +1,23 @@
+[package]
+name = "vexemu-dev"
+description = "Headless developer CLI for vexemu: timing, verification, EXEC diagnostics, and firmware boundary comparison."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Developer-only feature, off by default and never in published builds: enables `--firmware`
+# boundary watching via `forge-firmware` against a dump of the developer's own console EXEC ROM.
+firmware = ["dep:forge-firmware"]
+
+[dependencies]
+forge-firmware = { workspace = true, optional = true }
+vex-m6809 = { path = "../../crates/vex-m6809" }
+vexemu-core = { path = "../../crates/vexemu-core" }

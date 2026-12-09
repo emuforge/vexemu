@@ -18,3 +18,4 @@
   - [Analog vector display and phosphor CRT](hw/vector.md)
   - [Sound and controllers](hw/sound.md)
   - [Cartridges and memory map](hw/cartridge.md)
+  - [EXEC BIOS replacement](hw/exec.md)
