@@ -1,0 +1,21 @@
+[package]
+name = "vexemu-wasm"
+description = "vexemu as a WebAssembly core: forge's Wasm adapter over vexemu's core."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "vexemu_wasm"
+crate-type = ["cdylib"]
+
+[dependencies]
+vexemu = { path = "../vexemu", default-features = false, features = ["overlays"] }
+forge-wasm.workspace = true

@@ -1,0 +1,16 @@
+[package]
+name = "vexemu-overlays"
+description = "An extra of vexemu: translucent CRT color-filter overlays and player-supplied .png overlays."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+png = "0.18"

@@ -1,0 +1,259 @@
+//! Translucent CRT screen overlays for vexemu (an optional extra crate).
+//!
+//! Real GCE Vectrex cartridges shipped with translucent colored plastic overlays that clipped in
+//! front of the monochrome white-phosphor CRT. This extra applies either:
+//! - built-in original geometric color-filter overlays (choice `1..`), or
+//! - player-supplied `.png` overlay images placed in the `overlays/` folder of the app's data
+//!   directory (`Values::Files`).
+//!
+//! Choice `0` (`"None"`) is the default and leaves `vexemu-core`'s pure monochrome P4 output
+//! untouched at zero runtime cost. Nothing in `crates/vexemu-core` depends on this crate; the app
+//! enables it by default behind the `overlays` Cargo feature.
+#![forbid(unsafe_code)]
+
+use std::io::Cursor;
+
+/// Folder name inside the app's data directory for player-supplied `.png` overlays.
+pub const FOLDER: &str = "overlays";
+
+/// Built-in overlay choices by name (`0` = `"None"`, pure monochrome P4 phosphor).
+pub const NAMES: [&str; 8] =
+    ["None", "Blue CRT", "Amber", "Green", "Space", "Arcade", "Starfield", "Arena"];
+
+/// Pre-rasterized translucent plastic overlay matched to the framebuffer dimensions.
+#[derive(Clone, Debug)]
+pub struct Overlay {
+    width: usize,
+    height: usize,
+    /// Per-pixel `[r, g, b, ambient_alpha]` (`0..=255`).
+    ///
+    /// `r, g, b` tint the glowing P4 white vector beam multiplicatively; `ambient_alpha` controls
+    /// how faintly the colored plastic sheet and frame lines appear on unlit CRT glass.
+    pixels: Vec<[u8; 4]>,
+}
+
+impl Overlay {
+    /// Build one of the built-in original overlays (`choice` in `1..NAMES.len()`).
+    /// Returns `None` for choice `0` (`"None"`) or out-of-range indices.
+    #[must_use]
+    pub fn builtin(choice: usize, width: usize, height: usize) -> Option<Self> {
+        if choice == 0 || choice >= NAMES.len() || width == 0 || height == 0 {
+            return None;
+        }
+        let mut pixels = vec![[255u8, 255, 255, 0]; width * height];
+        for y in 0..height {
+            let yn = (y * 1000) / height; // 0..999 top-to-bottom
+            for x in 0..width {
+                let xn = (x * 1000) / width; // 0..999 left-to-right
+                let border = x < 6 || x + 6 >= width || y < 6 || y + 6 >= height;
+                let px = match choice {
+                    // 1: Blue CRT — subtle curved cobalt-blue CRT glass tint
+                    1 => {
+                        let dx = (xn as i32 - 500).abs();
+                        let dy = (yn as i32 - 500).abs();
+                        let edge = dx > 465 || dy > 470;
+                        if edge { [90, 165, 255, 160] } else { [155, 210, 255, 70] }
+                    }
+                    // 2: Amber — warm monochrome amber CRT tint
+                    2 => [255, 185, 65, 45],
+                    // 3: Green — classic P1 green vector CRT tint
+                    3 => [95, 255, 130, 45],
+                    // 4: Space — crimson HUD bar, deep cobalt space field, cyan lower deck
+                    4 => {
+                        if border {
+                            [95, 180, 255, 210]
+                        } else if yn < 140 {
+                            [255, 95, 95, 125]
+                        } else if yn > 860 {
+                            [80, 225, 255, 125]
+                        } else {
+                            [115, 185, 255, 85]
+                        }
+                    }
+                    // 5: Arcade — yellow top score band, emerald center playfield, cyan bottom
+                    5 => {
+                        if border {
+                            [255, 220, 85, 210]
+                        } else if yn < 150 {
+                            [255, 225, 85, 120]
+                        } else if yn > 840 {
+                            [85, 225, 255, 120]
+                        } else {
+                            [95, 245, 145, 95]
+                        }
+                    }
+                    // 6: Starfield — indigo upper field, subtle gold reticle, azure lower cockpit
+                    6 => {
+                        let cross = ((xn as i32 - 500).abs() < 4 && (yn as i32 - 500).abs() < 45)
+                            || ((yn as i32 - 500).abs() < 4 && (xn as i32 - 500).abs() < 60);
+                        if border {
+                            [130, 155, 255, 210]
+                        } else if cross {
+                            [255, 215, 90, 220]
+                        } else if yn < 140 {
+                            [180, 135, 255, 115]
+                        } else if yn > 850 {
+                            [90, 200, 255, 120]
+                        } else {
+                            [135, 175, 255, 80]
+                        }
+                    }
+                    // 7: Arena — ruby top zone, bright amber center court, teal bottom zone
+                    7 => {
+                        let mid_line = (yn as i32 - 500).abs() < 3 && xn > 50 && xn < 950;
+                        if border || mid_line {
+                            [255, 160, 75, 210]
+                        } else if yn < 160 {
+                            [255, 100, 115, 120]
+                        } else if yn > 840 {
+                            [80, 230, 205, 120]
+                        } else {
+                            [255, 200, 105, 95]
+                        }
+                    }
+                    _ => [255, 255, 255, 0],
+                };
+                pixels[y * width + x] = px;
+            }
+        }
+        Some(Self { width, height, pixels })
+    }
+
+    /// Decode a player-supplied `.png` file and scale it to `width × height`.
+    ///
+    /// # Errors
+    /// Returns an error message if the file is not a valid PNG or exceeds safe dimensions.
+    pub fn from_png(bytes: &[u8], width: usize, height: usize) -> Result<Self, String> {
+        if width == 0 || height == 0 {
+            return Err("overlay target dimensions must be non-zero".into());
+        }
+        let mut decoder = png::Decoder::new(Cursor::new(bytes));
+        decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+        let mut reader = decoder.read_info().map_err(|e| format!("invalid PNG overlay: {e}"))?;
+        let info = reader.info();
+        if info.width == 0 || info.height == 0 || info.width > 4096 || info.height > 4096 {
+            return Err(format!(
+                "overlay PNG dimensions {}x{} out of range",
+                info.width, info.height
+            ));
+        }
+        let src_w = info.width as usize;
+        let src_h = info.height as usize;
+        let buf_len = reader.output_buffer_size().ok_or("PNG buffer size overflow")?;
+        let mut buf = vec![0u8; buf_len];
+        let frame = reader.next_frame(&mut buf).map_err(|e| format!("PNG decode failed: {e}"))?;
+        let raw = &buf[..frame.buffer_size()];
+        let color = frame.color_type;
+
+        let sample_rgba = |sx: usize, sy: usize| -> [u8; 4] {
+            match color {
+                png::ColorType::Rgba => {
+                    let i = (sy * src_w + sx) * 4;
+                    [raw[i], raw[i + 1], raw[i + 2], raw[i + 3]]
+                }
+                png::ColorType::Rgb => {
+                    let i = (sy * src_w + sx) * 3;
+                    [raw[i], raw[i + 1], raw[i + 2], 180]
+                }
+                png::ColorType::GrayscaleAlpha => {
+                    let i = (sy * src_w + sx) * 2;
+                    [raw[i], raw[i], raw[i], raw[i + 1]]
+                }
+                png::ColorType::Grayscale => {
+                    let v = raw[sy * src_w + sx];
+                    [v, v, v, 180]
+                }
+                png::ColorType::Indexed => [255, 255, 255, 0],
+            }
+        };
+
+        let mut pixels = vec![[255u8, 255, 255, 0]; width * height];
+        for y in 0..height {
+            let sy = (y * src_h) / height;
+            for x in 0..width {
+                let sx = (x * src_w) / width;
+                pixels[y * width + x] = sample_rgba(sx, sy);
+            }
+        }
+        Ok(Self { width, height, pixels })
+    }
+
+    /// Overlay width in pixels.
+    #[must_use]
+    pub const fn width(&self) -> usize {
+        self.width
+    }
+
+    /// Overlay height in pixels.
+    #[must_use]
+    pub const fn height(&self) -> usize {
+        self.height
+    }
+
+    /// Blend the monochrome P4 phosphor intensity buffer (`0..=255`) through this translucent
+    /// plastic overlay into an RGBA8888 output slice.
+    pub fn apply(&self, intensity: &[u8], dst_rgba: &mut [u8]) {
+        for ((dst, &beam), &[tr, tg, tb, ta]) in
+            dst_rgba.as_chunks_mut::<4>().0.iter_mut().zip(intensity.iter()).zip(self.pixels.iter())
+        {
+            let b = u16::from(beam);
+            let a = u16::from(ta);
+            // Ambient tint visible faintly on dark CRT glass + bright multiplicative vector beam
+            // + slight white-hot bloom at high phosphor intensity.
+            let hot = b.saturating_sub(200) >> 1;
+            let amb_r = (u16::from(tr) * a) >> 12;
+            let amb_g = (u16::from(tg) * a) >> 12;
+            let amb_b = (u16::from(tb) * a) >> 12;
+
+            let r = (amb_r + ((b * u16::from(tr)) >> 8) + hot).min(255) as u8;
+            let g = (amb_g + ((b * u16::from(tg)) >> 8) + hot).min(255) as u8;
+            let bl = (amb_b + ((b * u16::from(tb)) >> 8) + hot).min(255) as u8;
+            *dst = [r, g, bl, 0xFF];
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn choice_zero_is_none_and_all_builtin_overlays_render_cleanly() {
+        assert!(Overlay::builtin(0, 360, 480).is_none());
+        for idx in 1..NAMES.len() {
+            let ov = Overlay::builtin(idx, 360, 480).expect("built-in overlay");
+            let mut intensity = vec![0u8; 360 * 480];
+            intensity[240 * 360 + 180] = 255;
+            let mut rgba = vec![0u8; 360 * 480 * 4];
+            ov.apply(&intensity, &mut rgba);
+            let center = &rgba[(240 * 360 + 180) * 4..(240 * 360 + 180) * 4 + 4];
+            assert_eq!(center[3], 0xFF);
+            assert!(center[0] > 0 || center[1] > 0 || center[2] > 0);
+        }
+    }
+
+    #[test]
+    fn png_overlay_decodes_scales_and_tints_vectors() {
+        let mut png_bytes = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut png_bytes, 2, 2);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut writer = enc.write_header().unwrap();
+            // Solid green translucent sheet
+            writer
+                .write_image_data(&[0, 255, 0, 200, 0, 255, 0, 200, 0, 255, 0, 200, 0, 255, 0, 200])
+                .unwrap();
+        }
+        let ov = Overlay::from_png(&png_bytes, 8, 8).unwrap();
+        let intensity = vec![200u8; 64];
+        let mut out = vec![0u8; 64 * 4];
+        ov.apply(&intensity, &mut out);
+        assert!(out[1] > 180 && out[0] < 20 && out[2] < 20 && out[3] == 0xFF);
+    }
+
+    #[test]
+    fn invalid_png_overlay_returns_error() {
+        assert!(Overlay::from_png(b"not a png", 360, 480).is_err());
+    }
+}

@@ -1,0 +1,4 @@
+# The releases that the lab runs (forge-sweep games.rs has the format). What identifies a
+# game is the SHA-1 of its raw cartridge ROM bytes.
+# Retail licensed GCE / Milton Bradley Vectrex cartridges only (the harness guides/rules.md).
+# Prototypes, betas, homebrew, test cartridges, and EXEC BIOS dumps are left out.

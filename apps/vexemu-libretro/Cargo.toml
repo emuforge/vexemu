@@ -1,0 +1,21 @@
+[package]
+name = "vexemu-libretro"
+description = "vexemu as a libretro core: forge's libretro adapter over vexemu's core."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "vexemu_libretro"
+crate-type = ["cdylib"]
+
+[dependencies]
+vexemu = { path = "../vexemu", default-features = false, features = ["overlays"] }
+forge-libretro.workspace = true

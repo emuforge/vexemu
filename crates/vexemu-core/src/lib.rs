@@ -268,6 +268,17 @@ impl Console {
         self.vector.framebuffer()
     }
 
+    /// Rendered portrait RGB888 copy (`WIDTH * HEIGHT * 3`), used by `vexemu-lab`.
+    #[must_use]
+    pub fn picture_rgb(&self) -> Vec<u8> {
+        let fb = self.vector.framebuffer();
+        let mut rgb = Vec::with_capacity(WIDTH * HEIGHT * 3);
+        for px in fb.as_chunks::<4>().0 {
+            rgb.extend_from_slice(&px[..3]);
+        }
+        rgb
+    }
+
     /// Monochrome P4 phosphor intensity buffer (`WIDTH * HEIGHT`, `0..=255`) for overlay extras.
     #[must_use]
     pub fn intensity_buffer(&self) -> &[u8] {
