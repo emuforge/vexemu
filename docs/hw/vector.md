@@ -15,7 +15,7 @@ X and Y integrators that deflect the electron beam continuously across the tube.
   positive (`1..=127`), each constant-velocity interval emits a `VectorSegment` (including
   zero-length stationary dots for `Dot_d` / `Dot_List`). Negative Z values (`0x80–0xFF`) keep the
   beam dark.
-- **Rasterization:** Integrator coordinates in `[-18,000, +18,000]` map to a **360 × 480** portrait
+- **Rasterization:** Integrator coordinates in `[-18,000, +18,000]` map to a **480 × 640** portrait
   framebuffer using deterministic fixed-point integer rasterization with a subtle 4-neighbor glow
   halo and per-frame phosphor persistence (`104 / 256` ≈ 41% retention at 50 Hz) to smooth 25–30 Hz
   vector lists.

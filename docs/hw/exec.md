@@ -49,38 +49,48 @@ without a valid GCE cartridge header).
 
 ## Known gaps and boundary findings
 
-The following findings were observed at the boundary across 12 retail cartridges using
-`vexemu-dev compare <rom> --firmware <developer-dump> --frames 1050` (`forge-firmware`) and fixed
-in `crates/vexemu-core/src/exec.rs`:
+The following findings were observed at the boundary across 31 retail cartridges using
+`vexemu-dev compare <rom> --firmware <developer-dump> --frames 1100` (`forge-firmware`) and
+`forge/tools/firmware.py`, with both RAM and VIA/beam state (`ORB`, `ORA`, `T1L`, `PCR`, `Y_sh`,
+`Z_sh`, beam `x`/`y`) compared, and fixed in `crates/vexemu-core/src/exec.rs`:
 
-- **`Read_Btns_Mask` (`$F1B4`) and `Read_Btns` (`$F1BA`):** Observed in *Armor Attack* (frame 842,
-  `A=$BB`), *Cosmic Chasm*, *Pole Position*, *Star Castle*, and *WebWars*: bit `1` in `A` masks
-  held buttons so only rising edges are reported (`raw & !(prev & mask)`), while `0` reports live
-  state. `Read_Btns` uses `mask = $FF`.
-- **`Clear_x_b_a` (`$F552`):** Observed in *Bedlam* (frame 780, `A=$7F, B=$05, X=$C8D4`),
-  *Cosmic Chasm*, *Spinball*, and *Star Castle*: fills `B + 1` bytes (not `B`) and leaves `B = 0`.
-- **`Add_Score_a` (`$F85E`) and `Add_Score_d` (`$F87C`):** Observed in *Scramble* (frame 792,
-  `D=$0010`), *Star Castle*, and *WebWars*: inputs are BCD digits, not binary (`$0010` adds 10,
-  not 16).
-- **`Rise_Run_Len` (`$F5FF`) and `Rise_Run_Y`/`Rise_Run_X` (`$F601`/`$F603`):** Observed in
-  *Armor Attack* (frame 889, `A=$07, B=$21 -> C836=$11, C83B=$07, B=$F9`) and *Star Castle*
-  (frame 721, `A=$7F, B=$10 -> C836=$10, C83B=$7F, B=$81`): `A` is velocity/length and `B` is
-  angle (`$F5FF` offsets angle by `-16`), storing `Vec_Angle` (`$C836`) and `Vec_RiseRun_Len`
-  (`$C83B`).
-- **Rotation and transform entries (`$F610`–`$F663`):** Observed across *Armor Attack* (`$F61F`
-  `Rot_VL_Mode_a` advancing `X`/`U` by 28 bytes), *Star Trek* (`$F613` `Rot_VL_Diff` with `B=$08`
-  advancing `X`/`U` by 18 bytes), *Bedlam* (`$F637` `Rot_VL_dft` rotating `Vec_Misc_Count+1` pairs
-  and clearing `$C823`), and *WebWars* (`$F65B` `Xform_Run_a` and `$F661` `Xform_Rise_a`).
-- **`Dec_Counters` (`$F563`):** Observed in *WebWars* (frame 670, `X=$C832, B=$01`): decrements
-  `B + 1` non-zero counters starting at `X` (not hardcoded `$C82E`).
-- **Register and RAM post-conditions:** `Init_OS` (`$F18B`, *Scramble*/*Spike*) leaves `DP = $D0`;
-  `Init_OS_RAM` (`$F164`, *Pole Position*) sets `Vec_Dot_Dwell = 5` and leaves `Vec_Text_HW` and
-  `Vec_Num_Players`/`Vec_Num_Game` zeroed; `DP_to_D0` (`$F1AA`) and `DP_to_C8` (`$F1AF`, *Bedlam*)
-  also load `A`; `Reset0Int` (`$F34A`, *Cosmic Chasm*) sets `DP = $D0`; `Draw_VL`/`Mov_Draw_VL`/
-  `Draw_Pat_VL` clear `Vec_Misc_Count` (`$C823 = 0`); `Do_Sound` (`$F289`, *Bedlam*) leaves
-  `A = $FF, X = shadow, U = $C84D`.
-- **Remaining guesses / open items:** `Select_Game` (`$F7A9`) currently steps immediately rather
-  than running a multi-second blocking menu loop; `Init_Music_chk` (`$F687`) and `Explosion_Snd`
-  (`$F92E`) play clean-room approximations whose internal RAM workspace layout still differs in
-  detail from GCE's EXEC; 3D Imager games (*3D Crazy Coaster*, *3D Mine Storm*, *3D Narrow Escape*)
-  await 3D Imager shutter-wheel hardware support.
+- **`Check0Ref` (`$F34F`) after vector lists, and `Reset0Ref` (`$F354`) / `Intensity_*` `ORB`:**
+  Observed across *Armor Attack* (`$F437` `Draw_Pat_VL`), *Bedlam* (`$F40E`, `$F3DF`), *Pole
+  Position* (`$F3D8`), *Blitz!* (`$F495`), and *WebWars* (`$F354`, `$F2A5`, `$F2AB`): every
+  `Mov_Draw_VL*`, `Draw_VL*`, `Draw_Line_d` (which also advances `X += 2`), `Draw_VLp*`,
+  `Draw_Pat_VL*`, and `Draw_VL_mode` routine ends with `Check0Ref`, `Dot_List` (`$F2D5`) and
+  `Print_Str` (`$F495`) end with unconditional `Reset0Ref`, while single-dot calls
+  (`$F2BE`–`$F2C5`) do not zero the beam. `Reset0Ref` and `Intensity_*` must restore `ORB = $01`
+  (MUX off, `SEL = 0`) because cartridges like *WebWars* use `DEC <$00` / `INC <$00` to latch `Y`,
+  and `Reset0Ref` zeros offset (`SEL = 1`) without overwriting `y_sh`. `Warm_Start` leaves
+  `Vec_0Ref_Enable` (`$C824`) at `0` from `Init_OS_RAM`; `Wait_Recal` (`$F192`) and `Recalibrate`
+  (`$F2E6`) leave `T1L_lo = $FF`.
+- **`Read_Btns_Mask` (`$F1B4`), `Read_Btns` (`$F1BA`), and `Joy_Digital` (`$F1F8`):** Observed in
+  *Armor Attack* (frames 842, 850, 870), *HyperChase* (`$C815 = $08`), *Cosmic Chasm*, and
+  *WebWars*: bit `1` in `A` masks held buttons to rising edges (`raw & !(prev & mask)`);
+  `Vec_Button_1_1..2_4` (`$C812–$C819`) store the masked bit value (`1 << bit`, not `1`);
+  `Joy_Digital` writes `+$40` / `-$40` (`$C0`) / `0` to `$C81B–$C81E`.
+- **Trig, rotation, and transform (`$F5D9`–`$F663`):** Observed across *Armor Attack*, *Bedlam*,
+  *3D Crazy Coaster*, *Polar Rescue*, *Rip Off*, *Space Wars*, *Star Castle*, and *WebWars*:
+  `Vec_Run_Index` (`$C837–$C838` = sin) and `Vec_Rise_Index` (`$C839–$C83A` = cos) use 256-scaled
+  `(mag, flags)` encoding (`flags` bit 7 = sign, bit 0 = `1.0` overflow), eliminating off-by-1
+  rotation shrinkage at 0°/90°/180°/270°. `Vec_RiseRun_Tmp` is `$C83C`, and `Xform_Run*`/
+  `Xform_Rise*` complement `flags` into `B` and `$C83C` when the input byte is negative.
+  `Rot_VL_Mode` (`$F62B`, *3D Crazy Coaster*) and `Rot_VL_dft` (`$F637`, *Bedlam*) are mid-routine
+  entry points after `PSHS DP` and pop saved `DP` before `RTS`.
+- **`Select_Game` (`$F7A9`), `Print_Str` (`$F495`), and score/collision (`$F84F`–`$F8FF`):**
+  `Select_Game` runs an interactive per-frame `PLAYER N / GAME M` menu until Button 4 (Start) and
+  returns with `DP = $C8` (required by *HyperChase* and *Berzerk*). `Print_Str` stores the start
+  pointer `U` in `Vec_Str_Ptr` (`$C82C–$C82D`). `Clear_Score` (`$F84F`, *StarHawk*/*3D Mine Storm*)
+  leaves `A = '0' ($30), B = $80`; `Add_Score_a`/`Add_Score_d` (`$F85E`/`$F87C`) take BCD digits
+  and do not overwrite `X + 6`; `Obj_Hit` (`$F8FF`, *StarHawk*) sets `Z` when `x1 == x2` on a hit.
+- **Memory, counters, music, and explosion RAM (`$F164`, `$F53F`–`$F563`, `$F683`, `$F687`, `$F92E`):**
+  `Init_OS_RAM` (`$F164`, *Space Wars*/*Pole Position*) clears `$C800–$C87A` and increments `$C87D`
+  rather than overwriting the seed; `Clear_x_b_a` (`$F552`) fills `B + 1` bytes; `Clear_x_b`/
+  `Clear_x_d` leave `A = $FF, B = $FF`; `Move_Mem_a` (`$F683`) leaves `A = $FF`; `Dec_Counters`
+  (`$F563`) decrements `B + 1` counters at `X`; music pointers live at `$C84F–$C852` and explosion
+  parameters at `Vec_Expl_1..4` (`$C858–$C85B`, avoiding game RAM at `$C868+` in *Star Castle*).
+- **Remaining open items:** *Fortress of Narzod* calls internal helpers in the omitted `$E000–$EFFF`
+  *Mine Storm* area (`$E7D2–$EAF0`); `Init_Music_chk` (`$F687`), `Explosion_Snd` (`$F92E`), and
+  `Random` (`$F517`) use clean-room approximations whose internal RAM state still differs in detail;
+  3D Imager titles await 3D Imager shutter-wheel support.

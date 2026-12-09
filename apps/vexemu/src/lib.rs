@@ -63,7 +63,7 @@ pub static EMULATOR: Emulator = Emulator {
     commit: option_env!("EMUFORGE_BUILD_COMMIT"),
     files: &["vec", "bin", "rom"],
     buttons: &BUTTONS,
-    own_screen: false,
+    own_screen: true,
     settings: &SETTINGS,
     help: "\
 Joystick: left analog stick, D-pad, or arrow keys / W A S D

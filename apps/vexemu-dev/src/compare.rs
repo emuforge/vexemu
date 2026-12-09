@@ -33,9 +33,18 @@ struct WatchedVectrex {
 impl Watched for WatchedVectrex {
     fn begin_frame(&mut self, input: u32) -> u64 {
         let p1_buttons = (input & 0x0F) as u8;
-        let inp = Input {
-            ports: [Controller { x: 0, y: 0, buttons: p1_buttons }, Controller::default()],
+        let x = match (input >> 4) & 3 {
+            1 => 127,
+            2 => -127,
+            _ => 0,
         };
+        let y = match (input >> 6) & 3 {
+            1 => 127,
+            2 => -127,
+            _ => 0,
+        };
+        let inp =
+            Input { ports: [Controller { x, y, buttons: p1_buttons }, Controller::default()] };
         self.console.begin_frame_step(inp)
     }
 
@@ -107,13 +116,48 @@ impl Watched for WatchedVectrex {
     }
 
     fn memories(&self) -> Vec<Memory<'_>> {
-        vec![Memory {
-            name: "ram",
-            base: 0xC800,
-            bytes: Cow::Borrowed(&self.console.ram),
-            stack: true,
-            followed: true,
-        }]
+        let v = &self.console.via;
+        let bx =
+            (self.console.vector.x >> 6).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+        let by =
+            (self.console.vector.y >> 6).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+        let [bx_hi, bx_lo] = bx.to_be_bytes();
+        let [by_hi, by_lo] = by.to_be_bytes();
+        // Observable VIA + CRT beam state:
+        // [0] ORB, [1] ORA, [2] DDRB, [3] DDRA, [4] T1L_lo (scale), [5] T1L_hi,
+        // [6] ACR, [7] PCR, [8] Y_sh, [9] Z_sh (intensity), [10..11] beam_x/64, [12..13] beam_y/64
+        let via_beam = vec![
+            v.orb,
+            v.ora,
+            v.ddrb,
+            v.ddra,
+            (v.t1l & 0xFF) as u8,
+            (v.t1l >> 8) as u8,
+            v.acr,
+            v.pcr,
+            v.y_sh as u8,
+            v.z_sh as u8,
+            bx_hi,
+            bx_lo,
+            by_hi,
+            by_lo,
+        ];
+        vec![
+            Memory {
+                name: "ram",
+                base: 0xC800,
+                bytes: Cow::Borrowed(&self.console.ram),
+                stack: true,
+                followed: true,
+            },
+            Memory {
+                name: "via_beam",
+                base: 0xD000,
+                bytes: Cow::Owned(via_beam),
+                stack: false,
+                followed: false,
+            },
+        ]
     }
 
     fn take_memory(&mut self, name: &str, from: &Self) {
@@ -175,7 +219,19 @@ pub fn run_compare(
 
     let mut machine = WatchedVectrex { console };
     let opts = Options { frames, detail, only, ..Options::default() };
-    let report = compare(&mut machine, &|frame| if (frame % 60) < 5 { 0x08 } else { 0 }, &opts);
+    let report = compare(
+        &mut machine,
+        &|frame| {
+            let mut bits = if (frame % 60) < 5 { 0x08u32 } else { 0 };
+            if (850..870).contains(&frame) {
+                bits |= (1 << 4) | (1 << 6); // P1 right + up
+            } else if (870..890).contains(&frame) {
+                bits |= (2 << 4) | (2 << 6); // P1 left + down
+            }
+            bits
+        },
+        &opts,
+    );
     print!("{}", report.text());
     Ok(())
 }

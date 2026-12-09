@@ -64,7 +64,8 @@ samples compared to single-cycle stepping.
 
 ## Pictures, sound, and savestates
 
-- **Picture:** `360 × 480` (exact 3:4 portrait aspect ratio) deterministic P4 monochrome RGBA8888
+- **Picture:** `480 × 640` (exact 3:4 portrait aspect ratio; `own_screen: true` defaults the app
+  to `Console` portrait aspect) deterministic P4 monochrome RGBA8888
   framebuffer (`framebuffer()`), plus a monochrome `u8` `intensity_buffer()` that `vexemu-overlays`
   blends cleanly in `apps/vexemu` when the player selects an overlay.
 - **Sound:** 44,100 Hz interleaved stereo `i16` samples (`audio_samples()`), 882 stereo frames per

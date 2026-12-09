@@ -10,10 +10,10 @@
 use forge_state::{StateIo, Stateful};
 
 /// Portrait framebuffer width in pixels (exact 3:4 aspect ratio with [`HEIGHT`]).
-pub const WIDTH: usize = 360;
+pub const WIDTH: usize = 480;
 
 /// Portrait framebuffer height in pixels (exact 3:4 aspect ratio with [`WIDTH`]).
-pub const HEIGHT: usize = 480;
+pub const HEIGHT: usize = 640;
 
 /// Half-span of the CRT deflection window in integrator units (`velocity * E-cycles`).
 ///

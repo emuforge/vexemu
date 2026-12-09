@@ -277,14 +277,14 @@ mod tests {
 
     #[test]
     fn choice_zero_is_none_and_all_builtin_overlays_render_cleanly() {
-        assert!(Overlay::builtin(0, 360, 480).is_none());
+        assert!(Overlay::builtin(0, 480, 640).is_none());
         for idx in 1..NAMES.len() {
-            let ov = Overlay::builtin(idx, 360, 480).expect("built-in overlay");
-            let mut intensity = vec![0u8; 360 * 480];
-            intensity[240 * 360 + 180] = 255;
-            let mut rgba = vec![0u8; 360 * 480 * 4];
+            let ov = Overlay::builtin(idx, 480, 640).expect("built-in overlay");
+            let mut intensity = vec![0u8; 480 * 640];
+            intensity[320 * 480 + 240] = 255;
+            let mut rgba = vec![0u8; 480 * 640 * 4];
             ov.apply(&intensity, &mut rgba);
-            let center = &rgba[(240 * 360 + 180) * 4..(240 * 360 + 180) * 4 + 4];
+            let center = &rgba[(320 * 480 + 240) * 4..(320 * 480 + 240) * 4 + 4];
             assert_eq!(center[3], 0xFF);
             assert!(center[0] > 0 || center[1] > 0 || center[2] > 0);
         }

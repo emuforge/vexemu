@@ -9,7 +9,7 @@ on vexemu belongs in its compatibility database on emuforge.org, and never here.
 |---|---|---|
 | MC68A09 CPU (`vex-m6809`) | working | Pages 1–3, all indexed modes, interrupts, `CWAI`/`SYNC`, exact bus/idle cycle accounting ([CPU](hw/cpu.md)) |
 | MOS 6522 VIA & analog mux | working | Timers T1/T2, `PB7` ramp output, Shift Register Modes 4–6, CD4052B S&H, `PB5` joystick comparator ([VIA](hw/via.md)) |
-| Analog vector display & P4 CRT | working | 360×480 portrait rasterizer, phosphor persistence, stationary dots, monochrome intensity plug point ([Vector](hw/vector.md)) |
+| Analog vector display & P4 CRT | working | 480×640 portrait rasterizer, phosphor persistence, stationary dots, monochrome intensity plug point ([Vector](hw/vector.md)) |
 | GI AY-3-8912 PSG & controllers | working | Reuses `forge-ym2149` (`Chip::Ay38910`) + external CD4052B audio DAC + 2 analog/4-button ports ([Sound](hw/sound.md)) |
 | Built-in EXEC BIOS replacement | working | Clean-room implementation of ~85 public `$F000–$FFFF` routines, tuned via `forge-firmware` boundary watching; copyrighted *Mine Storm* omitted ([EXEC](hw/exec.md)) |
 | Cartridges | working | Standard 4–32 KiB ROMs and 64 KiB `PB6`-bankswitched ROMs ([Cartridges](hw/cartridge.md)) |
@@ -43,10 +43,13 @@ and what is missing here. Take a row out when a test shows that it is kept.
 
 ## Known gaps and guesses
 
-- **EXEC music/explosion & `Select_Game`:** `Init_Music_chk` (`$F687`) and `Explosion_Snd`
-  (`$F92E`) use clean-room approximations whose internal RAM workspace layout still differs in
-  detail from GCE's EXEC; `Select_Game` (`$F7A9`) steps immediately rather than blocking in an
-  internal menu loop ([EXEC](hw/exec.md)).
+- **Cartridges calling `$E000–$EFFF` (*Mine Storm*) internals:** Because the copyrighted built-in
+  *Mine Storm* game is omitted from our open-source EXEC replacement, *Fortress of Narzod* (which
+  calls helper routines in `$E7D2–$EAF0`) does not run without those `$E000–$EFFF` routines yet.
+- **EXEC music/explosion internals:** `Init_Music_chk` (`$F687`) and `Explosion_Snd` (`$F92E`) play
+  clean-room audio using the documented `$C84F–$C867` RAM map, though envelope/twang state differs
+  in detail from GCE's EXEC; `Random` (`$F517`) uses a clean-room 24-bit LFSR whose sequence differs
+  from GCE's ([EXEC](hw/exec.md)).
 - **3D Imager & Light Pen:** Not yet emulated; 3D Imager titles (*3D Crazy Coaster*, *3D Mine
   Storm*, *3D Narrow Escape*) wait on shutter-wheel index timing.
 - **Analog non-idealities:** Integrator drift, phosphor burn-in, and DAC slew-rate nonlinearities
