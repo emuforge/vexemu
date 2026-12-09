@@ -250,22 +250,39 @@ impl Overlay {
 
     /// Blend the monochrome P4 phosphor intensity buffer (`0..=255`) through this translucent
     /// plastic overlay into an RGBA8888 output slice.
+    ///
+    /// Models a real printed translucent acetate sheet placed in front of a monochrome CRT:
+    /// - Under room light, the tinted sheet and printed artwork/borders are visible even on dark
+    ///   glass (`ambient = color * alpha * ~0.45`, so opaque ink/borders stand out clearly while
+    ///   clear tinted film remains a subtle dark sheen).
+    /// - Where the white P4 electron beam glows behind the sheet, it illuminates the overlay's
+    ///   color at full brightness with a slight white-hot phosphor bloom at peak intensity.
     pub fn apply(&self, intensity: &[u8], dst_rgba: &mut [u8]) {
         for ((dst, &beam), &[tr, tg, tb, ta]) in
             dst_rgba.as_chunks_mut::<4>().0.iter_mut().zip(intensity.iter()).zip(self.pixels.iter())
         {
             let b = u16::from(beam);
             let a = u16::from(ta);
-            // Ambient tint visible faintly on dark CRT glass + bright multiplicative vector beam
-            // + slight white-hot bloom at high phosphor intensity.
-            let hot = b.saturating_sub(200) >> 1;
-            let amb_r = (u16::from(tr) * a) >> 12;
-            let amb_g = (u16::from(tg) * a) >> 12;
-            let amb_b = (u16::from(tb) * a) >> 12;
+            let hot = b.saturating_sub(210) >> 1;
+            // Scale ambient by ~0.45 at alpha=255 (`* 115 >> 16`) so printed artwork, borders, and
+            // colored zones are clearly visible on unlit glass without washing out glowing vectors.
+            let amb_scale = (a * 115) >> 8;
+            let amb_r = (u16::from(tr) * amb_scale) >> 8;
+            let amb_g = (u16::from(tg) * amb_scale) >> 8;
+            let amb_b = (u16::from(tb) * amb_scale) >> 8;
 
-            let r = (amb_r + ((b * u16::from(tr)) >> 8) + hot).min(255) as u8;
-            let g = (amb_g + ((b * u16::from(tg)) >> 8) + hot).min(255) as u8;
-            let bl = (amb_b + ((b * u16::from(tb)) >> 8) + hot).min(255) as u8;
+            // Vectors shine brightly through the colored plastic; if an overlay pixel is pure black
+            // printed ink (`r, g, b` all near 0), keep a faint bleed-through so the beam stays visible.
+            let is_black_ink = tr < 24 && tg < 24 && tb < 24;
+            let (tint_r, tint_g, tint_b) = if is_black_ink {
+                (48u16, 48u16, 48u16)
+            } else {
+                (u16::from(tr), u16::from(tg), u16::from(tb))
+            };
+
+            let r = (amb_r + ((b * tint_r) >> 8) + hot).min(255) as u8;
+            let g = (amb_g + ((b * tint_g) >> 8) + hot).min(255) as u8;
+            let bl = (amb_b + ((b * tint_b) >> 8) + hot).min(255) as u8;
             *dst = [r, g, bl, 0xFF];
         }
     }

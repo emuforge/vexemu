@@ -224,9 +224,9 @@ pub fn run_compare(
         &|frame| {
             let mut bits = if (frame % 60) < 5 { 0x08u32 } else { 0 };
             if (850..870).contains(&frame) {
-                bits |= (1 << 4) | (1 << 6); // P1 right + up
+                bits |= 0x04 | (1 << 4); // P1 Button 3 (Thrust/A) + right
             } else if (870..890).contains(&frame) {
-                bits |= (2 << 4) | (2 << 6); // P1 left + down
+                bits |= 0x04 | 0x08 | (2 << 4); // P1 Button 3 + Button 4 + left
             }
             bits
         },

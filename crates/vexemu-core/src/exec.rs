@@ -580,11 +580,13 @@ pub fn try_exec_trap(console: &mut Console) -> Option<u32> {
             60
         }
         0xF2F2 => {
-            // Moveto_x_7F: X -> (y, x), scale = $7F
+            // Moveto_x_7F: X -> (y_hi, y_lo, x_hi, x_lo) 16-bit fixed-point pair, scale = $7F.
+            // Reads Y from 0,X and X from 2,X (does not advance X).
+            // Confirmed via Armor Attack (jeep struct at $CA06: Y_hi=$CA06, Y_lo=$CA07, X_hi=$CA08).
             set_t1_scale(console, 0x7F);
             let x = console.cpu.x;
             let y_val = read_mem(console, x) as i8;
-            let x_val = read_mem(console, x.wrapping_add(1)) as i8;
+            let x_val = read_mem(console, x.wrapping_add(2)) as i8;
             let c = moveto_d(console, y_val, x_val);
             rts(console);
             c
