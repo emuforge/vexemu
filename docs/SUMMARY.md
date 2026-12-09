@@ -4,6 +4,7 @@
 
 - [Status](status.md)
 - [Features](features.md)
+- [How it was made](how-it-was-made.md)
 - [Development](development.md)
 
 # Design

@@ -7,18 +7,28 @@ on vexemu belongs in its compatibility database on emuforge.org, and never here.
 
 | Subsystem | State | Notes |
 |---|---|---|
-| MC68A09 CPU | planned | Next milestone |
-| MOS 6522 VIA & memory bus | planned | |
-| Analog vector display & phosphor CRT | planned | |
-| GI AY-3-8912 PSG & controllers | planned | Will reuse `forge-ym2149` (`Chip::Ay38910`) |
-| Built-in EXEC BIOS replacement | planned | Clean-room implementation of `$F000–$FFFF` |
-| Cartridges (32 KB & PB6 64 KB) | planned | |
-| Savestates (`forge-state`) | planned | |
+| MC68A09 CPU (`vex-m6809`) | working | Pages 1–3, all indexed modes, interrupts, `CWAI`/`SYNC`, exact bus/idle cycle accounting ([CPU](hw/cpu.md)) |
+| MOS 6522 VIA & analog mux | working | Timers T1/T2, `PB7` ramp output, Shift Register Modes 4–6, CD4052B S&H, `PB5` joystick comparator ([VIA](hw/via.md)) |
+| Analog vector display & P4 CRT | working | 360×480 portrait rasterizer, phosphor persistence, stationary dots, monochrome intensity plug point ([Vector](hw/vector.md)) |
+| GI AY-3-8912 PSG & controllers | working | Reuses `forge-ym2149` (`Chip::Ay38910`) + external CD4052B audio DAC + 2 analog/4-button ports ([Sound](hw/sound.md)) |
+| Built-in EXEC BIOS replacement | working | Clean-room implementation of ~85 public `$F000–$FFFF` routines, tuned via `forge-firmware` boundary watching; copyrighted *Mine Storm* omitted ([EXEC](hw/exec.md)) |
+| Cartridges | working | Standard 4–32 KiB ROMs and 64 KiB `PB6`-bankswitched ROMs ([Cartridges](hw/cartridge.md)) |
+| Savestates (`forge-state`) | working | Versioned sections (`VEXM`/`6809`/`VIA6`/`VECT`/`AUDI`), verified deterministic across reload |
+| Accessories (Light Pen, 3D Imager) | planned | Not yet implemented; 3D Imager cartridges wait for color-wheel index signals |
 
 ## The app
 
-None of `apps/vexemu`, `extras/overlays`, `apps/vexemu-libretro`, `apps/vexemu-wasm`,
-`apps/vexemu-lab`, or `apps/vexemu-dev` exist yet.
+- **`apps/vexemu`:** Standalone desktop/Android `forge-app` shell with analog joystick + D-pad,
+  4-button + Start mapping, 3:4 portrait aspect ratio, menu overlay, and the optional
+  `extras/overlays` extra enabled by default (defaulting to `"None"`).
+- **`extras/overlays` (`vexemu-overlays`):** Built-in original color-filter overlays plus `.ovr`
+  (540-wide ABGR4444) and `.png` player overlay loading from `<data_dir>/overlays/`.
+- **`apps/vexemu-libretro` & `apps/vexemu-wasm`:** Libretro and WebAssembly adapters over
+  `vexemu::CORE`.
+- **`apps/vexemu-lab`:** Unattended `forge-sweep` compatibility lab (`games.tsv` populated with 37
+  retail Vectrex releases).
+- **`apps/vexemu-dev`:** Headless CLI (`run`, `verify`, `reload`) plus opt-in `--features firmware`
+  boundary comparison (`compare`) via `forge-firmware`.
 
 ## Commandments not kept yet
 
@@ -27,8 +37,17 @@ and what is missing here. Take a row out when a test shows that it is kept.
 
 | | Missing |
 |---|---|
-| 1 to 9 | everything: scaffold only, no emulator code yet |
+| 1, 2 | Single-binary `--core` and C API modes wait on forge's shared wrapping |
+| 8 | Automatic speed-standard benchmark command is not yet wired (forge-wide) |
+| 9 | Full retail library sweep and public compatibility database results are not published yet; interactive app test (`test-app`) not run yet |
 
 ## Known gaps and guesses
 
-None yet — emulator implementation begins after the initial scaffold commit.
+- **EXEC music/explosion & `Select_Game`:** `Init_Music_chk` (`$F687`) and `Explosion_Snd`
+  (`$F92E`) use clean-room approximations whose internal RAM workspace layout still differs in
+  detail from GCE's EXEC; `Select_Game` (`$F7A9`) steps immediately rather than blocking in an
+  internal menu loop ([EXEC](hw/exec.md)).
+- **3D Imager & Light Pen:** Not yet emulated; 3D Imager titles (*3D Crazy Coaster*, *3D Mine
+  Storm*, *3D Narrow Escape*) wait on shutter-wheel index timing.
+- **Analog non-idealities:** Integrator drift, phosphor burn-in, and DAC slew-rate nonlinearities
+  are simplified to ideal integer integration ([Vector](hw/vector.md)).
