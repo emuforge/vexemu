@@ -623,7 +623,7 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 [[package]]
 name = "forge-app"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=8a17c9c4533ad25d6ad0db47b81da5fef5c8a896#8a17c9c4533ad25d6ad0db47b81da5fef5c8a896"
+source = "git+https://github.com/emuforge/forge?rev=ca0ec15e445630831553348672151e1bf5bb01ea#ca0ec15e445630831553348672151e1bf5bb01ea"
 dependencies = [
  "android-activity",
  "block2 0.6.2",
@@ -632,6 +632,7 @@ dependencies = [
  "forge-menu",
  "forge-pulse",
  "forge-state",
+ "forge-zip",
  "gilrs",
  "glow",
  "glutin",
@@ -654,13 +655,12 @@ dependencies = [
  "serde_json",
  "sha1",
  "winit",
- "zip",
 ]
 
 [[package]]
 name = "forge-disc"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=8a17c9c4533ad25d6ad0db47b81da5fef5c8a896#8a17c9c4533ad25d6ad0db47b81da5fef5c8a896"
+source = "git+https://github.com/emuforge/forge?rev=ca0ec15e445630831553348672151e1bf5bb01ea#ca0ec15e445630831553348672151e1bf5bb01ea"
 dependencies = [
  "chd",
  "crc32fast",
@@ -671,7 +671,7 @@ dependencies = [
 [[package]]
 name = "forge-firmware"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=8a17c9c4533ad25d6ad0db47b81da5fef5c8a896#8a17c9c4533ad25d6ad0db47b81da5fef5c8a896"
+source = "git+https://github.com/emuforge/forge?rev=ca0ec15e445630831553348672151e1bf5bb01ea#ca0ec15e445630831553348672151e1bf5bb01ea"
 dependencies = [
  "serde_json",
  "sha1",
@@ -680,7 +680,7 @@ dependencies = [
 [[package]]
 name = "forge-lab"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=8a17c9c4533ad25d6ad0db47b81da5fef5c8a896#8a17c9c4533ad25d6ad0db47b81da5fef5c8a896"
+source = "git+https://github.com/emuforge/forge?rev=ca0ec15e445630831553348672151e1bf5bb01ea#ca0ec15e445630831553348672151e1bf5bb01ea"
 dependencies = [
  "serde",
  "serde_json",
@@ -690,7 +690,7 @@ dependencies = [
 [[package]]
 name = "forge-libretro"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=8a17c9c4533ad25d6ad0db47b81da5fef5c8a896#8a17c9c4533ad25d6ad0db47b81da5fef5c8a896"
+source = "git+https://github.com/emuforge/forge?rev=ca0ec15e445630831553348672151e1bf5bb01ea#ca0ec15e445630831553348672151e1bf5bb01ea"
 dependencies = [
  "forge-app",
  "forge-disc",
@@ -703,12 +703,12 @@ dependencies = [
 [[package]]
 name = "forge-menu"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=8a17c9c4533ad25d6ad0db47b81da5fef5c8a896#8a17c9c4533ad25d6ad0db47b81da5fef5c8a896"
+source = "git+https://github.com/emuforge/forge?rev=ca0ec15e445630831553348672151e1bf5bb01ea#ca0ec15e445630831553348672151e1bf5bb01ea"
 
 [[package]]
 name = "forge-pulse"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=8a17c9c4533ad25d6ad0db47b81da5fef5c8a896#8a17c9c4533ad25d6ad0db47b81da5fef5c8a896"
+source = "git+https://github.com/emuforge/forge?rev=ca0ec15e445630831553348672151e1bf5bb01ea#ca0ec15e445630831553348672151e1bf5bb01ea"
 dependencies = [
  "log",
  "pulseaudio",
@@ -717,12 +717,12 @@ dependencies = [
 [[package]]
 name = "forge-state"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=8a17c9c4533ad25d6ad0db47b81da5fef5c8a896#8a17c9c4533ad25d6ad0db47b81da5fef5c8a896"
+source = "git+https://github.com/emuforge/forge?rev=ca0ec15e445630831553348672151e1bf5bb01ea#ca0ec15e445630831553348672151e1bf5bb01ea"
 
 [[package]]
 name = "forge-sweep"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=8a17c9c4533ad25d6ad0db47b81da5fef5c8a896#8a17c9c4533ad25d6ad0db47b81da5fef5c8a896"
+source = "git+https://github.com/emuforge/forge?rev=ca0ec15e445630831553348672151e1bf5bb01ea#ca0ec15e445630831553348672151e1bf5bb01ea"
 dependencies = [
  "forge-lab",
  "jpeg-encoder",
@@ -733,7 +733,7 @@ dependencies = [
 [[package]]
 name = "forge-wasm"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=8a17c9c4533ad25d6ad0db47b81da5fef5c8a896#8a17c9c4533ad25d6ad0db47b81da5fef5c8a896"
+source = "git+https://github.com/emuforge/forge?rev=ca0ec15e445630831553348672151e1bf5bb01ea#ca0ec15e445630831553348672151e1bf5bb01ea"
 dependencies = [
  "forge-app",
  "log",
@@ -743,9 +743,18 @@ dependencies = [
 [[package]]
 name = "forge-ym2149"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=8a17c9c4533ad25d6ad0db47b81da5fef5c8a896#8a17c9c4533ad25d6ad0db47b81da5fef5c8a896"
+source = "git+https://github.com/emuforge/forge?rev=ca0ec15e445630831553348672151e1bf5bb01ea#ca0ec15e445630831553348672151e1bf5bb01ea"
 dependencies = [
  "forge-state",
+]
+
+[[package]]
+name = "forge-zip"
+version = "0.1.0"
+source = "git+https://github.com/emuforge/forge?rev=ca0ec15e445630831553348672151e1bf5bb01ea#ca0ec15e445630831553348672151e1bf5bb01ea"
+dependencies = [
+ "crc32fast",
+ "flate2",
 ]
 
 [[package]]
