@@ -302,6 +302,25 @@ impl Via {
         (self.ora & self.ddra) | (ext & !self.ddra)
     }
 
+    /// Returns `true` if writing `val` to VIA register `reg` will interact with the AY-3-8912 PSG
+    /// bus (`BDIR=1`) or the CD4052B channel-3 audio DAC (`PB0=0, SEL=3`), requiring audio catch-up.
+    #[inline]
+    #[must_use]
+    pub const fn write_touches_audio(&self, reg: u8, val: u8) -> bool {
+        let (orb, ddrb) = match reg & 0x0F {
+            0x0 => (val, self.ddrb),
+            0x2 => (self.orb, val),
+            0x1 | 0x3 | 0xF => (self.orb, self.ddrb),
+            _ => return false,
+        };
+        let mut pb = (orb & ddrb) | !ddrb;
+        if (self.acr & 0x80) != 0 && (ddrb & 0x80) != 0 {
+            pb = (pb & !0x80) | if self.t1_pb7 { 0x80 } else { 0 };
+        }
+        // PSG write/latch (BDIR = PB4) or CD4052B audio DAC channel 3 (PB0=0, PB2..1=11).
+        (pb & 0x10) != 0 || (pb & 0x07) == 0x06
+    }
+
     /// Write one of the 16 VIA registers (`reg = addr & 0x0F`).
     pub fn write(&mut self, reg: u8, val: u8, vector: &mut VectorDisplay, audio: &mut Audio) {
         match reg & 0x0F {
@@ -431,33 +450,75 @@ impl Via {
     /// Estimate the minimum number of E-cycles until an enabled VIA interrupt can fire.
     ///
     /// Never returns a value larger than the actual next interrupt time (may be smaller).
+    #[inline]
     #[must_use]
     pub fn cycles_until_next_irq(&self) -> u32 {
-        if self.irq_pending() {
+        let enabled = self.ier & 0x7F;
+        if enabled == 0 {
+            return u32::MAX;
+        }
+        if (self.ifr & enabled) != 0 {
             return 0;
         }
         let mut min_c = u32::MAX;
-        if (self.ier & irq_bit::T1) != 0 && self.t1_active {
+        if (enabled & irq_bit::T1) != 0 && self.t1_active {
             min_c = min_c.min(u32::from(self.t1c) + 1);
         }
-        if (self.ier & irq_bit::T2) != 0 && self.t2_active {
+        if (enabled & irq_bit::T2) != 0 && self.t2_active {
             min_c = min_c.min(u32::from(self.t2c) + 1);
         }
-        if (self.ier & irq_bit::SR) != 0 && self.sr_bits_left > 0 {
+        if (enabled & irq_bit::SR) != 0 && self.sr_bits_left > 0 {
             min_c = min_c.min(u32::from(self.sr_timer).max(1));
         }
         min_c
     }
 
-    /// Advance VIA timers, Shift Register, analog vector beam, and PSG audio by `cycles` E-clocks.
+    /// Advance VIA timers, Shift Register, and analog vector beam by `cycles` E-clocks.
     ///
     /// Splits `cycles` at exact T1, T2, and Shift Register event boundaries so vector endpoints
     /// and rasterized text dots remain cycle-exact while long silent/steady spans run in O(1).
-    pub fn tick(&mut self, mut cycles: u32, vector: &mut VectorDisplay, audio: &mut Audio) {
+    /// Audio is synchronized independently when PSG/DAC registers are written or at frame end.
+    #[inline(always)]
+    pub fn tick(&mut self, cycles: u32, vector: &mut VectorDisplay) {
         if cycles == 0 {
             return;
         }
-        audio.tick(cycles);
+
+        let sr_mode = (self.acr >> 2) & 0x07;
+        let sr_running = (sr_mode == 4 || sr_mode == 5 || sr_mode == 6) && self.sr_timer > 0;
+
+        // Fast path: no timer underflow and no active shift-register clock during `cycles`.
+        if !sr_running && cycles <= u32::from(self.t1c) && cycles <= u32::from(self.t2c) {
+            let zero = self.zero_active();
+            let ramp = self.ramp_active();
+            let unblanked = self.beam_unblanked();
+            if zero || ramp || (unblanked && self.z_sh > 0) {
+                vector.step_beam(
+                    cycles,
+                    BeamControl {
+                        zero_active: zero,
+                        ramp_active: ramp,
+                        unblanked,
+                        dx: i32::from(self.ora as i8) + i32::from(self.offset_sh),
+                        dy: i32::from(self.y_sh) + i32::from(self.offset_sh),
+                        z: self.z_sh,
+                    },
+                );
+            }
+            self.t1c -= cycles as u16;
+            self.t2c -= cycles as u16;
+            return;
+        }
+
+        self.tick_events(cycles, sr_mode, vector);
+    }
+
+    #[inline(never)]
+    fn tick_events(&mut self, mut cycles: u32, sr_mode: u8, vector: &mut VectorDisplay) {
+        let zero = self.zero_active();
+        let dx = i32::from(self.ora as i8) + i32::from(self.offset_sh);
+        let dy = i32::from(self.y_sh) + i32::from(self.offset_sh);
+        let z = self.z_sh;
 
         while cycles > 0 {
             let mut step = cycles;
@@ -471,9 +532,7 @@ impl Via {
             step = step.min(to_t2);
 
             // Next Shift Register bit edge (if actively shifting).
-            let sr_mode = (self.acr >> 2) & 0x07;
-            let sr_running = (sr_mode == 4 && self.sr_timer > 0)
-                || ((sr_mode == 5 || sr_mode == 6) && self.sr_timer > 0);
+            let sr_running = (sr_mode == 4 || sr_mode == 5 || sr_mode == 6) && self.sr_timer > 0;
             if sr_running {
                 step = step.min(u32::from(self.sr_timer));
             }
@@ -482,12 +541,12 @@ impl Via {
             vector.step_beam(
                 step,
                 BeamControl {
-                    zero_active: self.zero_active(),
+                    zero_active: zero,
                     ramp_active: self.ramp_active(),
                     unblanked: self.beam_unblanked(),
-                    dx: i32::from(self.ora as i8) + i32::from(self.offset_sh),
-                    dy: i32::from(self.y_sh) + i32::from(self.offset_sh),
-                    z: self.z_sh,
+                    dx,
+                    dy,
+                    z,
                 },
             );
 
@@ -627,7 +686,7 @@ mod tests {
         via.write(0x5, 0, &mut vector, &mut audio); // starts T1, pulls PB7=0 (~RAMP active!)
 
         // Tick 200 cycles: beam MUST integrate only for 100 cycles then stop when T1 expires!
-        via.tick(200, &mut vector, &mut audio);
+        via.tick(200, &mut vector);
         assert_eq!((vector.x, vector.y), (80 * 100, 50 * 100));
         assert_ne!(via.ifr & irq_bit::T1, 0);
         assert!(!via.ramp_active());
@@ -653,7 +712,7 @@ mod tests {
         via.write(0x4, 40, &mut vector, &mut audio);
         via.write(0x5, 0, &mut vector, &mut audio);
         via.write(0xA, 0xAA, &mut vector, &mut audio);
-        via.tick(20, &mut vector, &mut audio);
+        via.tick(20, &mut vector);
 
         // 4 lit bits in 0xAA -> 4 distinct unblanked segments of 2 cycles each!
         assert_eq!(vector.segments().len(), 4);

@@ -99,6 +99,9 @@ pub struct VectorDisplay {
     segments: Vec<VectorSegment>,
     /// Persistent monochrome phosphor intensity buffer (`WIDTH * HEIGHT`, `0..=255`).
     intensity: Vec<u8>,
+    /// Sparse list of pixel indices where `intensity[idx] > 0` (no duplicates), avoiding full-screen
+    /// scans across >97% black CRT pixels on every frame.
+    lit_pixels: Vec<u32>,
     /// Rendered RGBA8888 framebuffer (`WIDTH * HEIGHT * 4`).
     framebuffer: Vec<u8>,
 }
@@ -122,6 +125,7 @@ impl VectorDisplay {
             y: 0,
             segments: Vec::with_capacity(1024),
             intensity: vec![0u8; WIDTH * HEIGHT],
+            lit_pixels: Vec::with_capacity(16_384),
             framebuffer,
         }
     }
@@ -132,6 +136,7 @@ impl VectorDisplay {
         self.y = 0;
         self.segments.clear();
         self.intensity.fill(0);
+        self.lit_pixels.clear();
         for px in self.framebuffer.as_chunks_mut::<4>().0 {
             *px = [0, 0, 0, 0xFF];
         }
@@ -206,10 +211,22 @@ impl VectorDisplay {
     }
 
     /// Decay persistence, rasterize all segments emitted this frame, and update the RGBA buffer.
+    ///
+    /// Maintains the exact same `intensity` and `framebuffer` bytes as a full-screen pass by
+    /// tracking only non-zero pixels in `lit_pixels` (typically <3% of the 480×640 CRT) and
+    /// deferring RGBA LUT conversion to a single pass once all segments have been accumulated.
     pub fn finish_frame(&mut self) {
-        for p in &mut self.intensity {
-            if *p != 0 {
-                *p = ((u16::from(*p) * PERSISTENCE_NUM) >> 8) as u8;
+        let fb = self.framebuffer.as_chunks_mut::<4>().0;
+        let mut i = 0;
+        while i < self.lit_pixels.len() {
+            let idx = self.lit_pixels[i] as usize;
+            let next = ((u16::from(self.intensity[idx]) * PERSISTENCE_NUM) >> 8) as u8;
+            self.intensity[idx] = next;
+            if next == 0 {
+                fb[idx] = P4_LUT[0];
+                self.lit_pixels.swap_remove(i);
+            } else {
+                i += 1;
             }
         }
 
@@ -225,50 +242,50 @@ impl VectorDisplay {
             self.draw_segment_fp(px0, py0, px1, py1, bright);
         }
 
-        // Convert intensity buffer to RGBA8888 via P4 phosphor LUT.
-        for (dst, &v) in
-            self.framebuffer.as_chunks_mut::<4>().0.iter_mut().zip(self.intensity.iter())
-        {
-            *dst = P4_LUT[usize::from(v)];
+        // Convert final lit phosphor intensities to P4 RGBA once per pixel per frame.
+        let fb = self.framebuffer.as_chunks_mut::<4>().0;
+        let intensity = &self.intensity;
+        for &idx in &self.lit_pixels {
+            let idx = idx as usize;
+            fb[idx] = P4_LUT[usize::from(intensity[idx])];
+        }
+    }
+
+    /// Raise pixel `idx` to `val` if brighter, maintaining `lit_pixels` (RGBA is flushed once at
+    /// the end of [`VectorDisplay::finish_frame`]).
+    #[inline(always)]
+    fn raise_intensity(intensity: &mut [u8], lit_pixels: &mut Vec<u32>, idx: usize, val: u8) {
+        let prev = intensity[idx];
+        if val > prev {
+            if prev == 0 {
+                lit_pixels.push(idx as u32);
+            }
+            intensity[idx] = val;
         }
     }
 
     /// Plot a soft 1-pixel core + faint bloom halo at integer screen coordinates `(x, y)`.
     #[inline]
-    fn plot_glow(&mut self, x: i32, y: i32, bright: u8) {
+    fn plot_glow(&mut self, x: i32, y: i32, bright: u8, halo: u8) {
         if x < 0 || x >= WIDTH as i32 || y < 0 || y >= HEIGHT as i32 {
             return;
         }
         let idx = (y as usize) * WIDTH + (x as usize);
-        if bright > self.intensity[idx] {
-            self.intensity[idx] = bright;
-        }
-        // Subtle 4-neighbor phosphor bloom (~35% brightness) gives crisp anti-aliased CRT glow.
-        let halo = ((u16::from(bright) * 90) >> 8) as u8;
+        let intensity = &mut self.intensity[..WIDTH * HEIGHT];
+        let lit = &mut self.lit_pixels;
+        Self::raise_intensity(intensity, lit, idx, bright);
         if halo > 0 {
             if x > 0 {
-                let l = idx - 1;
-                if halo > self.intensity[l] {
-                    self.intensity[l] = halo;
-                }
+                Self::raise_intensity(intensity, lit, idx - 1, halo);
             }
             if x + 1 < WIDTH as i32 {
-                let r = idx + 1;
-                if halo > self.intensity[r] {
-                    self.intensity[r] = halo;
-                }
+                Self::raise_intensity(intensity, lit, idx + 1, halo);
             }
             if y > 0 {
-                let u = idx - WIDTH;
-                if halo > self.intensity[u] {
-                    self.intensity[u] = halo;
-                }
+                Self::raise_intensity(intensity, lit, idx - WIDTH, halo);
             }
             if y + 1 < HEIGHT as i32 {
-                let d = idx + WIDTH;
-                if halo > self.intensity[d] {
-                    self.intensity[d] = halo;
-                }
+                Self::raise_intensity(intensity, lit, idx + WIDTH, halo);
             }
         }
     }
@@ -279,25 +296,63 @@ impl VectorDisplay {
         let dy = y1 - y0;
         let adx = dx.abs();
         let ady = dy.abs();
+        // Subtle 4-neighbor phosphor bloom (~35% brightness) gives crisp anti-aliased CRT glow.
+        let halo = ((u16::from(bright) * 90) >> 8) as u8;
 
         // Stationary dot or sub-pixel stroke.
         if adx < 128 && ady < 128 {
-            self.plot_glow((x0 + 128) >> 8, (y0 + 128) >> 8, bright);
+            self.plot_glow((x0 + 128) >> 8, (y0 + 128) >> 8, bright, halo);
             return;
         }
 
         // Step along the major axis at 1-pixel resolution with Q8 interpolation on minor axis.
         let steps = (adx.max(ady) + 255) >> 8;
         if steps <= 0 {
-            self.plot_glow((x0 + 128) >> 8, (y0 + 128) >> 8, bright);
+            self.plot_glow((x0 + 128) >> 8, (y0 + 128) >> 8, bright, halo);
             return;
         }
         let sx = dx / steps;
         let sy = dy / steps;
+        let ix0 = (x0 + 128) >> 8;
+        let iy0 = (y0 + 128) >> 8;
+        let ix1 = (x0 + sx * steps + 128) >> 8;
+        let iy1 = (y0 + sy * steps + 128) >> 8;
+
+        // Fast interior path: when both endpoints stay strictly inside the 1-pixel border, every
+        // interpolated pixel and its 4 bloom neighbors are guaranteed in bounds.
+        if halo > 0
+            && ix0 >= 1
+            && ix0 < (WIDTH as i32 - 1)
+            && ix1 >= 1
+            && ix1 < (WIDTH as i32 - 1)
+            && iy0 >= 1
+            && iy0 < (HEIGHT as i32 - 1)
+            && iy1 >= 1
+            && iy1 < (HEIGHT as i32 - 1)
+        {
+            let intensity = &mut self.intensity[..WIDTH * HEIGHT];
+            let lit = &mut self.lit_pixels;
+            let mut cx = x0;
+            let mut cy = y0;
+            for _ in 0..=steps {
+                let px = ((cx + 128) >> 8) as usize;
+                let py = ((cy + 128) >> 8) as usize;
+                let idx = py * WIDTH + px;
+                Self::raise_intensity(intensity, lit, idx, bright);
+                Self::raise_intensity(intensity, lit, idx - 1, halo);
+                Self::raise_intensity(intensity, lit, idx + 1, halo);
+                Self::raise_intensity(intensity, lit, idx - WIDTH, halo);
+                Self::raise_intensity(intensity, lit, idx + WIDTH, halo);
+                cx += sx;
+                cy += sy;
+            }
+            return;
+        }
+
         let mut cx = x0;
         let mut cy = y0;
         for _ in 0..=steps {
-            self.plot_glow((cx + 128) >> 8, (cy + 128) >> 8, bright);
+            self.plot_glow((cx + 128) >> 8, (cy + 128) >> 8, bright, halo);
             cx += sx;
             cy += sy;
         }
@@ -339,10 +394,19 @@ impl Stateful for VectorDisplay {
                 p.state(io);
             }
             if io.loading() {
-                for (dst, &v) in
-                    self.framebuffer.as_chunks_mut::<4>().0.iter_mut().zip(self.intensity.iter())
+                self.lit_pixels.clear();
+                for (idx, (dst, &v)) in self
+                    .framebuffer
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip(self.intensity.iter())
+                    .enumerate()
                 {
                     *dst = P4_LUT[usize::from(v)];
+                    if v != 0 {
+                        self.lit_pixels.push(idx as u32);
+                    }
                 }
             }
         });
@@ -404,5 +468,46 @@ mod tests {
         disp.finish_frame();
         let after1 = disp.intensity_buffer()[center];
         assert!(after1 > 0 && after1 < peak, "expected partial decay, got {after1}");
+    }
+
+    #[test]
+    fn deferred_rgba_flush_matches_full_screen_lut_after_overlapping_and_clipped_segments() {
+        let mut disp = VectorDisplay::new();
+        // Frame 1: draw both an interior segment and a border-clipped segment.
+        disp.begin_frame();
+        disp.step_beam(
+            80,
+            BeamControl {
+                zero_active: false,
+                ramp_active: true,
+                unblanked: true,
+                dx: 100,
+                dy: 80,
+                z: 100,
+            },
+        );
+        disp.step_beam(
+            200,
+            BeamControl {
+                zero_active: false,
+                ramp_active: true,
+                unblanked: true,
+                dx: 120,
+                dy: 120,
+                z: 127,
+            },
+        );
+        disp.finish_frame();
+
+        // Decay for several frames until some pixels reach zero and others stay lit.
+        for _ in 0..8 {
+            disp.begin_frame();
+            disp.finish_frame();
+            let fb = disp.framebuffer().as_chunks::<4>().0;
+            for (idx, (&inten, &rgba)) in disp.intensity_buffer().iter().zip(fb.iter()).enumerate()
+            {
+                assert_eq!(rgba, P4_LUT[usize::from(inten)], "RGBA mismatch at pixel {idx}");
+            }
+        }
     }
 }

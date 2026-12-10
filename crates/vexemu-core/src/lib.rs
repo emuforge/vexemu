@@ -64,8 +64,10 @@ pub struct Console {
     input: Input,
     /// Total E-clock cycles executed since reset.
     cycle: u64,
-    /// E-clock cycle up to which VIA, vector, and audio have been synchronized.
+    /// E-clock cycle up to which VIA and vector have been synchronized.
     synced_cycle: u64,
+    /// E-clock cycle up to which AY-3-8912 audio + DAC have been synchronized (lazy catch-up).
+    audio_synced_cycle: u64,
     /// Next cycle at which VIA could possibly assert `IRQ` (lazy check).
     next_irq_cycle: u64,
     /// Power-on settings.
@@ -102,6 +104,7 @@ impl Console {
             input: Input::default(),
             cycle: 0,
             synced_cycle: 0,
+            audio_synced_cycle: 0,
             next_irq_cycle: u64::MAX,
             settings,
             exec_data_reads: Vec::new(),
@@ -187,20 +190,36 @@ impl Console {
         self.ram.fill(self.settings.ram_fill);
         self.cycle = 0;
         self.synced_cycle = 0;
+        self.audio_synced_cycle = 0;
         self.next_irq_cycle = u64::MAX;
         self.audio.set_port_a(self.input.port_a_buttons());
 
-        let mut cpu = Cpu::new();
+        self.cpu = Cpu::new();
         {
-            let mut bus = SystemBus { console: self };
-            cpu.reset(&mut bus);
+            let mut bus = SystemBus {
+                via: &mut self.via,
+                vector: &mut self.vector,
+                audio: &mut self.audio,
+                ram: &mut self.ram,
+                exec_rom: &self.exec_rom,
+                cartridge: &self.cartridge,
+                input: &self.input,
+                cycle: &mut self.cycle,
+                synced_cycle: &mut self.synced_cycle,
+                audio_synced_cycle: &mut self.audio_synced_cycle,
+                next_irq_cycle: &mut self.next_irq_cycle,
+                record_exec_reads: self.record_exec_reads,
+                exec_data_reads: &mut self.exec_data_reads,
+            };
+            self.cpu.reset(&mut bus);
         }
-        self.cpu = cpu;
         self.cycle = 0;
         self.synced_cycle = 0;
+        self.audio_synced_cycle = 0;
     }
 
     /// Step a single MC6809 instruction (or built-in EXEC routine) and return E-cycles consumed.
+    #[inline]
     pub fn step_instruction(&mut self) -> u32 {
         // Only catch up VIA/IRQ before the instruction if we have reached `next_irq_cycle`.
         if self.cycle >= self.next_irq_cycle {
@@ -208,17 +227,29 @@ impl Console {
             self.cpu.set_irq(self.via.irq_pending());
         }
 
-        if let Some(cycles) = exec::try_exec_trap(self) {
+        if !self.external_exec
+            && self.cpu.pc >= 0xE000
+            && let Some(cycles) = exec::try_exec_trap(self)
+        {
             return cycles;
         }
 
-        let mut cpu = self.cpu.clone();
-        let cycles = {
-            let mut bus = SystemBus { console: self };
-            cpu.step(&mut bus)
+        let mut bus = SystemBus {
+            via: &mut self.via,
+            vector: &mut self.vector,
+            audio: &mut self.audio,
+            ram: &mut self.ram,
+            exec_rom: &self.exec_rom,
+            cartridge: &self.cartridge,
+            input: &self.input,
+            cycle: &mut self.cycle,
+            synced_cycle: &mut self.synced_cycle,
+            audio_synced_cycle: &mut self.audio_synced_cycle,
+            next_irq_cycle: &mut self.next_irq_cycle,
+            record_exec_reads: self.record_exec_reads,
+            exec_data_reads: &mut self.exec_data_reads,
         };
-        self.cpu = cpu;
-        cycles
+        self.cpu.step(&mut bus)
     }
 
     /// Prepare audio and vector buffers for instruction-stepped frame execution (used by dev tools).
@@ -230,28 +261,48 @@ impl Console {
         self.cycle + u64::from(CYCLES_PER_FRAME)
     }
 
-    /// Finalize an instruction-stepped frame, catching up peripherals and rasterizing vectors.
+    /// Finalize an instruction-stepped frame, catching up peripherals, audio, and rasterizing vectors.
     pub fn finish_frame_step(&mut self) {
         self.sync_peripherals();
+        self.sync_audio();
         self.cpu.set_irq(self.via.irq_pending());
         self.vector.finish_frame();
     }
 
     /// Run one nominal 50 Hz frame (30,000 E-clock cycles), updating audio and framebuffer.
     pub fn run_frame(&mut self, input: Input) {
+        self.run_frame_with_raster(input, true);
+    }
+
+    /// Run one nominal 50 Hz frame (30,000 E-clock cycles), optionally skipping CPU pixel
+    /// rasterization when an external renderer (such as a GPU vector extra) consumes
+    /// [`Console::vector_segments`] directly.
+    pub fn run_frame_with_raster(&mut self, input: Input, rasterize: bool) {
         let target = self.begin_frame_step(input);
         while self.cycle < target {
             self.step_instruction();
         }
-        self.finish_frame_step();
+        self.sync_peripherals();
+        self.sync_audio();
+        self.cpu.set_irq(self.via.irq_pending());
+        if rasterize {
+            self.vector.finish_frame();
+        }
     }
 
-    /// Catch up VIA timers, Shift Register, vector beam, and AY-3-8912 audio to `self.cycle`.
+    /// Resolution-independent CRT beam segments emitted during the last frame in hardware
+    /// integrator coordinates (`±vector::MAX_COORD`), for GPU or vector display extras.
+    #[must_use]
+    pub fn vector_segments(&self) -> &[VectorSegment] {
+        self.vector.segments()
+    }
+
+    /// Catch up VIA timers, Shift Register, and vector beam to `self.cycle`.
     #[inline]
     pub fn sync_peripherals(&mut self) {
         let delta = self.cycle.saturating_sub(self.synced_cycle);
         if delta > 0 {
-            self.via.tick(delta as u32, &mut self.vector, &mut self.audio);
+            self.via.tick(delta as u32, &mut self.vector);
             self.synced_cycle = self.cycle;
         }
         let until_irq = self.via.cycles_until_next_irq();
@@ -260,6 +311,16 @@ impl Console {
         } else {
             self.cycle.saturating_add(u64::from(until_irq))
         };
+    }
+
+    /// Catch up AY-3-8912 PSG and external audio DAC to `self.cycle`.
+    #[inline]
+    pub fn sync_audio(&mut self) {
+        let delta = self.cycle.saturating_sub(self.audio_synced_cycle);
+        if delta > 0 {
+            self.audio.tick(delta as u32);
+            self.audio_synced_cycle = self.cycle;
+        }
     }
 
     /// Rendered portrait RGBA8888 framebuffer (`WIDTH * HEIGHT * 4`).
@@ -295,6 +356,7 @@ impl Console {
     #[must_use]
     pub fn save_state(&mut self) -> Vec<u8> {
         self.sync_peripherals();
+        self.sync_audio();
         let mut io = StateIo::save();
         self.state(&mut io);
         io.into_bytes()
@@ -332,42 +394,80 @@ impl Stateful for Console {
             self.cycle.state(io);
             self.synced_cycle.state(io);
             self.next_irq_cycle.state(io);
+            if io.loading() {
+                self.audio_synced_cycle = self.cycle;
+            }
         });
     }
 }
 
-/// Internal MC6809 bus view wired into [`Console`], syncing VIA/Vector/Audio lazily on `$D000–$D7FF`.
+/// Internal MC6809 bus view borrowing [`Console`]'s non-CPU fields disjointly so
+/// `self.cpu.step(&mut bus)` runs in-place without cloning `Cpu` on every instruction.
 struct SystemBus<'a> {
-    console: &'a mut Console,
+    via: &'a mut Via,
+    vector: &'a mut VectorDisplay,
+    audio: &'a mut Audio,
+    ram: &'a mut [u8; RAM_SIZE],
+    exec_rom: &'a [u8; EXEC_SIZE],
+    cartridge: &'a Cartridge,
+    input: &'a Input,
+    cycle: &'a mut u64,
+    synced_cycle: &'a mut u64,
+    audio_synced_cycle: &'a mut u64,
+    next_irq_cycle: &'a mut u64,
+    record_exec_reads: bool,
+    exec_data_reads: &'a mut Vec<u32>,
+}
+
+impl SystemBus<'_> {
+    #[inline]
+    fn sync_via(&mut self) {
+        let delta = self.cycle.saturating_sub(*self.synced_cycle);
+        if delta > 0 {
+            self.via.tick(delta as u32, self.vector);
+            *self.synced_cycle = *self.cycle;
+        }
+    }
+
+    #[inline]
+    fn refresh_next_irq(&mut self) {
+        let until_irq = self.via.cycles_until_next_irq();
+        *self.next_irq_cycle = if until_irq == u32::MAX {
+            u64::MAX
+        } else {
+            self.cycle.saturating_add(u64::from(until_irq))
+        };
+    }
+
+    #[inline]
+    fn sync_audio(&mut self) {
+        let delta = self.cycle.saturating_sub(*self.audio_synced_cycle);
+        if delta > 0 {
+            self.audio.tick(delta as u32);
+            *self.audio_synced_cycle = *self.cycle;
+        }
+    }
 }
 
 impl Bus for SystemBus<'_> {
-    #[inline]
+    #[inline(always)]
     fn read(&mut self, addr: u16) -> u8 {
-        self.console.cycle += 1;
+        *self.cycle += 1;
+        if addr < 0x8000 {
+            return self.cartridge.read(addr, self.via.pb6_high());
+        }
         match addr {
-            0x0000..=0x7FFF => self.console.cartridge.read(addr, self.console.via.pb6_high()),
-            0xC800..=0xCFFF => self.console.ram[usize::from(addr & 0x03FF)],
+            0xC800..=0xCFFF => self.ram[usize::from(addr & 0x03FF)],
             0xD000..=0xD7FF => {
-                self.console.sync_peripherals();
-                let val = self.console.via.read(
-                    (addr & 0x000F) as u8,
-                    &mut self.console.audio,
-                    &self.console.input,
-                );
-                // Recompute next IRQ deadline after register read (may have cleared T1/T2/SR).
-                let until_irq = self.console.via.cycles_until_next_irq();
-                self.console.next_irq_cycle = if until_irq == u32::MAX {
-                    u64::MAX
-                } else {
-                    self.console.cycle.saturating_add(u64::from(until_irq))
-                };
+                self.sync_via();
+                let val = self.via.read((addr & 0x000F) as u8, self.audio, self.input);
+                self.refresh_next_irq();
                 val
             }
             0xE000..=0xFFFF => {
-                let b = self.console.exec_rom[usize::from(addr - 0xE000)];
-                if self.console.record_exec_reads {
-                    self.console.exec_data_reads.push(u32::from(addr));
+                let b = self.exec_rom[usize::from(addr - 0xE000)];
+                if self.record_exec_reads {
+                    self.exec_data_reads.push(u32::from(addr));
                 }
                 b
             }
@@ -375,54 +475,46 @@ impl Bus for SystemBus<'_> {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn fetch(&mut self, addr: u16) -> u8 {
-        self.console.cycle += 1;
+        *self.cycle += 1;
+        if addr < 0x8000 {
+            return self.cartridge.read(addr, self.via.pb6_high());
+        }
         match addr {
-            0x0000..=0x7FFF => self.console.cartridge.read(addr, self.console.via.pb6_high()),
-            0xC800..=0xCFFF => self.console.ram[usize::from(addr & 0x03FF)],
-            0xE000..=0xFFFF => self.console.exec_rom[usize::from(addr - 0xE000)],
+            0xC800..=0xCFFF => self.ram[usize::from(addr & 0x03FF)],
+            0xE000..=0xFFFF => self.exec_rom[usize::from(addr - 0xE000)],
             0xD000..=0xD7FF => {
-                self.console.sync_peripherals();
-                self.console.via.read(
-                    (addr & 0x000F) as u8,
-                    &mut self.console.audio,
-                    &self.console.input,
-                )
+                self.sync_via();
+                self.via.read((addr & 0x000F) as u8, self.audio, self.input)
             }
             _ => 0xFF,
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn write(&mut self, addr: u16, val: u8) {
-        self.console.cycle += 1;
+        *self.cycle += 1;
         match addr {
             0xC800..=0xCFFF => {
-                self.console.ram[usize::from(addr & 0x03FF)] = val;
+                self.ram[usize::from(addr & 0x03FF)] = val;
             }
             0xD000..=0xD7FF => {
-                self.console.sync_peripherals();
-                self.console.via.write(
-                    (addr & 0x000F) as u8,
-                    val,
-                    &mut self.console.vector,
-                    &mut self.console.audio,
-                );
-                let until_irq = self.console.via.cycles_until_next_irq();
-                self.console.next_irq_cycle = if until_irq == u32::MAX {
-                    u64::MAX
-                } else {
-                    self.console.cycle.saturating_add(u64::from(until_irq))
-                };
+                self.sync_via();
+                let reg = (addr & 0x000F) as u8;
+                if self.via.write_touches_audio(reg, val) {
+                    self.sync_audio();
+                }
+                self.via.write(reg, val, self.vector, self.audio);
+                self.refresh_next_irq();
             }
             _ => {}
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn idle(&mut self, cycles: u32) {
-        self.console.cycle += u64::from(cycles);
+        *self.cycle += u64::from(cycles);
     }
 }
 

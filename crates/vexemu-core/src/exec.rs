@@ -1508,12 +1508,15 @@ fn set_nz_a(console: &mut Console, val: u8) {
 
 #[inline]
 fn via_w(console: &mut Console, reg: u8, val: u8) {
+    if console.via.write_touches_audio(reg, val) {
+        console.sync_audio();
+    }
     console.via.write(reg, val, &mut console.vector, &mut console.audio);
 }
 
 #[inline]
 fn via_tick(console: &mut Console, cycles: u32) {
-    console.via.tick(cycles, &mut console.vector, &mut console.audio);
+    console.via.tick(cycles, &mut console.vector);
     console.cycle += u64::from(cycles);
     console.synced_cycle = console.cycle;
 }
@@ -1720,6 +1723,7 @@ fn read_joysticks(console: &mut Console, analog: bool) {
 // ---- Sound & Music ----
 
 fn sound_byte_raw(console: &mut Console, reg: u8, val: u8) {
+    console.sync_audio();
     // Latch register address then write data via AY-3-8912 bus.
     console.audio.latch_address(reg & 0x0F);
     console.audio.write_data(val);

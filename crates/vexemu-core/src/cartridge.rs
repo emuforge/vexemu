@@ -46,10 +46,10 @@ pub enum Mapping {
 #[derive(Clone, Debug)]
 pub struct Cartridge {
     rom: Vec<u8>,
+    /// Pre-expanded 2×32 KiB flat lookup banks (`[0]` = PB6 high / Bank 0, `[1]` = PB6 low / Bank 1),
+    /// allowing branchless, bounds-check-free byte fetches on every 6809 cycle.
+    banks: Box<[[u8; 32_768]; 2]>,
     mapping: Mapping,
-    /// Power-of-two mask if `rom.len()` is a power of two <= 32 KiB (mirrors unconnected address
-    /// pins on 4/8/16 KiB EPROMs), or `0` for non-power-of-two ROMs.
-    mirror_mask: usize,
     sha1: String,
     header_title: Option<String>,
 }
@@ -74,6 +74,25 @@ impl Cartridge {
             0
         };
 
+        let mut banks = Box::new([[0xFFu8; 32_768]; 2]);
+        match mapping {
+            Mapping::Standard => {
+                if mirror_mask != 0 {
+                    for (offset, dst) in banks[0].iter_mut().enumerate() {
+                        *dst = bytes[offset & mirror_mask];
+                    }
+                } else {
+                    banks[0][..bytes.len()].copy_from_slice(bytes);
+                }
+                banks[1] = banks[0];
+            }
+            Mapping::BankedPb6 => {
+                banks[0].copy_from_slice(&bytes[..32_768]);
+                let rem = bytes.len() - 32_768;
+                banks[1][..rem].copy_from_slice(&bytes[32_768..]);
+            }
+        }
+
         let digest = Sha1::digest(bytes);
         let mut sha1 = String::with_capacity(40);
         for b in digest {
@@ -83,7 +102,7 @@ impl Cartridge {
 
         let header_title = parse_header_title(bytes);
 
-        Ok(Self { rom: bytes.to_vec(), mapping, mirror_mask, sha1, header_title })
+        Ok(Self { rom: bytes.to_vec(), banks, mapping, sha1, header_title })
     }
 
     /// Returns the lowercase hexadecimal SHA-1 digest of the ROM data.
@@ -126,23 +145,10 @@ impl Cartridge {
     /// `DDRB` resets to input and pin 35 floats/pulls high). For 64 KiB PB6-banked cartridges,
     /// `pb6_high == true` selects Bank 0 (`0x0000..0x8000`) and `pb6_high == false` selects
     /// Bank 1 (`0x8000..0x10000`).
-    #[inline]
+    #[inline(always)]
     #[must_use]
     pub fn read(&self, addr: u16, pb6_high: bool) -> u8 {
-        let offset = usize::from(addr & 0x7FFF);
-        match self.mapping {
-            Mapping::Standard => {
-                if self.mirror_mask != 0 {
-                    self.rom[offset & self.mirror_mask]
-                } else {
-                    self.rom.get(offset).copied().unwrap_or(0xFF)
-                }
-            }
-            Mapping::BankedPb6 => {
-                let bank_base = if pb6_high { 0 } else { 0x8000 };
-                self.rom.get(bank_base + offset).copied().unwrap_or(0xFF)
-            }
-        }
+        self.banks[usize::from(!pb6_high)][usize::from(addr & 0x7FFF)]
     }
 }
 
