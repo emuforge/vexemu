@@ -1,6 +1,6 @@
 [package]
 name = "vexemu-overlays"
-description = "An extra of vexemu: translucent CRT color-filter overlays and player-supplied .png overlays."
+description = "Optional translucent CRT screen overlay extra for vexemu (.svg, .png, and .ovr files)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,4 +13,5 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-png = "0.18"
+png = { version = "0.18", default-features = false }
+resvg = { version = "0.49.0", default-features = false }

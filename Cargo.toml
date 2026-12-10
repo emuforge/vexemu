@@ -16,13 +16,13 @@ publish = false
 
 [workspace.dependencies]
 # Shared chips and front-end crates from emuforge/forge, pinned to a commit.
-forge-state = { git = "https://github.com/emuforge/forge", rev = "9acc346ac0fef225291496e480fd5d2757222bb9" }
-forge-app = { git = "https://github.com/emuforge/forge", rev = "9acc346ac0fef225291496e480fd5d2757222bb9" }
-forge-ym2149 = { git = "https://github.com/emuforge/forge", rev = "9acc346ac0fef225291496e480fd5d2757222bb9" }
-forge-firmware = { git = "https://github.com/emuforge/forge", rev = "9acc346ac0fef225291496e480fd5d2757222bb9" }
-forge-libretro = { git = "https://github.com/emuforge/forge", rev = "9acc346ac0fef225291496e480fd5d2757222bb9" }
-forge-wasm = { git = "https://github.com/emuforge/forge", rev = "9acc346ac0fef225291496e480fd5d2757222bb9" }
-forge-sweep = { git = "https://github.com/emuforge/forge", rev = "9acc346ac0fef225291496e480fd5d2757222bb9" }
+forge-state = { git = "https://github.com/emuforge/forge", rev = "8a17c9c4533ad25d6ad0db47b81da5fef5c8a896" }
+forge-app = { git = "https://github.com/emuforge/forge", rev = "8a17c9c4533ad25d6ad0db47b81da5fef5c8a896" }
+forge-ym2149 = { git = "https://github.com/emuforge/forge", rev = "8a17c9c4533ad25d6ad0db47b81da5fef5c8a896" }
+forge-firmware = { git = "https://github.com/emuforge/forge", rev = "8a17c9c4533ad25d6ad0db47b81da5fef5c8a896" }
+forge-libretro = { git = "https://github.com/emuforge/forge", rev = "8a17c9c4533ad25d6ad0db47b81da5fef5c8a896" }
+forge-wasm = { git = "https://github.com/emuforge/forge", rev = "8a17c9c4533ad25d6ad0db47b81da5fef5c8a896" }
+forge-sweep = { git = "https://github.com/emuforge/forge", rev = "8a17c9c4533ad25d6ad0db47b81da5fef5c8a896" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

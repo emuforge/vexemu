@@ -1,15 +1,17 @@
 //! vexemu's standalone mode. The app shell is forge's: this defines the GCE Vectrex's controls,
-//! settings, file formats, and joins `vexemu-core` (plus the optional `vexemu-overlays` extra) to
-//! `forge-app`.
+//! settings, file formats, and joins `vexemu-core` (plus optional extras `vexemu-overlays` and
+//! `vexemu-gpu-vectors`) to `forge-app`.
 //!
 //! Exposed as a library so Android, libretro, WebAssembly, and multi-core front ends all reuse
 //! the exact same [`CORE`] and [`EMULATOR`].
 #![deny(unsafe_code)]
 
 use forge_app::screen::Screen;
+#[cfg(all(feature = "gpu-vectors", unix))]
+use forge_app::screen::{SharedBuffer, SharedPicture};
 #[cfg(feature = "overlays")]
 use forge_app::standalone::Files;
-#[cfg(feature = "overlays")]
+#[cfg(any(feature = "overlays", feature = "gpu-vectors"))]
 use forge_app::standalone::Values;
 use forge_app::standalone::{
     Button, Console, Core, Emulator, Input, Opens, PLAYERS, Setting, Start,
@@ -39,10 +41,51 @@ static BUTTONS: [Button; 9] = [
     btn("start", "start"),
 ];
 
-#[cfg(feature = "overlays")]
-const OVERLAY: usize = 0;
+#[cfg(all(feature = "gpu-vectors", feature = "overlays"))]
+const GPU_VECTORS: usize = 0;
+#[cfg(all(feature = "gpu-vectors", feature = "overlays"))]
+const OVERLAY: usize = 1;
+#[cfg(all(feature = "gpu-vectors", feature = "overlays"))]
+static SETTINGS: [Setting; 2] = [
+    Setting {
+        name: "gpu_vectors",
+        label: "GPU vectors",
+        values: Values::Toggle,
+        default: 0,
+        at_reset: false,
+        on_controls: false,
+        excludes: "",
+        per_game: false,
+    },
+    Setting {
+        name: "overlay",
+        label: "Overlay",
+        values: Values::Files(Files::new(&vexemu_overlays::NAMES, vexemu_overlays::FOLDER)),
+        default: 0,
+        at_reset: false,
+        on_controls: false,
+        excludes: "",
+        per_game: true,
+    },
+];
 
-#[cfg(feature = "overlays")]
+#[cfg(all(feature = "gpu-vectors", not(feature = "overlays")))]
+const GPU_VECTORS: usize = 0;
+#[cfg(all(feature = "gpu-vectors", not(feature = "overlays")))]
+static SETTINGS: [Setting; 1] = [Setting {
+    name: "gpu_vectors",
+    label: "GPU vectors",
+    values: Values::Toggle,
+    default: 0,
+    at_reset: false,
+    on_controls: false,
+    excludes: "",
+    per_game: false,
+}];
+
+#[cfg(all(not(feature = "gpu-vectors"), feature = "overlays"))]
+const OVERLAY: usize = 0;
+#[cfg(all(not(feature = "gpu-vectors"), feature = "overlays"))]
 static SETTINGS: [Setting; 1] = [Setting {
     name: "overlay",
     label: "Overlay",
@@ -51,9 +94,10 @@ static SETTINGS: [Setting; 1] = [Setting {
     at_reset: false,
     on_controls: false,
     excludes: "",
+    per_game: true,
 }];
 
-#[cfg(not(feature = "overlays"))]
+#[cfg(all(not(feature = "gpu-vectors"), not(feature = "overlays")))]
 static SETTINGS: [Setting; 0] = [];
 
 /// What `forge-app` runs.
@@ -65,12 +109,22 @@ pub static EMULATOR: Emulator = Emulator {
     buttons: &BUTTONS,
     own_screen: true,
     settings: &SETTINGS,
-    help: "\
+    help:
+        "\
 Joystick: left analog stick, D-pad, or arrow keys / W A S D
 Buttons 1–4: west (1), north (2), south (3), east or Start/Enter (4)
-Overlays: choose a built-in color filter in Settings -> Overlay, or place .ovr/.png files in overlays/",
+GPU vectors: toggle native-resolution Vulkan vector rendering in Settings
+Overlays: place .svg, .png, or .ovr files in overlays/ and pick one per game in Settings -> Overlay",
     load: |game, start| Ok(Box::new(Game::load(game, start)?)),
 };
+
+#[cfg(feature = "gpu-vectors")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GpuSharing {
+    Unknown,
+    On,
+    Off,
+}
 
 struct Game {
     console: Vectrex,
@@ -79,6 +133,24 @@ struct Game {
     overlay_files: Option<Files>,
     #[cfg(feature = "overlays")]
     overlay: Option<vexemu_overlays::Overlay>,
+    #[cfg(all(feature = "overlays", feature = "gpu-vectors"))]
+    overlay_native: Option<vexemu_overlays::Overlay>,
+    #[cfg(all(feature = "overlays", feature = "gpu-vectors"))]
+    overlay_svg: Option<Vec<u8>>,
+    #[cfg(all(feature = "overlays", feature = "gpu-vectors"))]
+    overlay_svg_size: (u32, u32),
+    #[cfg(feature = "gpu-vectors")]
+    overlay_dirty: bool,
+    #[cfg(feature = "gpu-vectors")]
+    gpu_vectors: bool,
+    #[cfg(feature = "gpu-vectors")]
+    gpu: Option<vexemu_gpu_vectors::GpuVectorRenderer>,
+    #[cfg(feature = "gpu-vectors")]
+    gpu_failed: bool,
+    #[cfg(feature = "gpu-vectors")]
+    gpu_sharing: GpuSharing,
+    #[cfg(feature = "gpu-vectors")]
+    skipped_cpu_raster: bool,
 }
 
 impl Game {
@@ -92,33 +164,282 @@ impl Game {
             overlay_files: start.files(OVERLAY),
             #[cfg(feature = "overlays")]
             overlay: None,
+            #[cfg(all(feature = "overlays", feature = "gpu-vectors"))]
+            overlay_native: None,
+            #[cfg(all(feature = "overlays", feature = "gpu-vectors"))]
+            overlay_svg: None,
+            #[cfg(all(feature = "overlays", feature = "gpu-vectors"))]
+            overlay_svg_size: (0, 0),
+            #[cfg(feature = "gpu-vectors")]
+            overlay_dirty: false,
+            #[cfg(feature = "gpu-vectors")]
+            gpu_vectors: false,
+            #[cfg(feature = "gpu-vectors")]
+            gpu: None,
+            #[cfg(feature = "gpu-vectors")]
+            gpu_failed: false,
+            #[cfg(feature = "gpu-vectors")]
+            gpu_sharing: GpuSharing::Unknown,
+            #[cfg(feature = "gpu-vectors")]
+            skipped_cpu_raster: false,
         };
-        #[cfg(feature = "overlays")]
+        #[cfg(any(feature = "overlays", feature = "gpu-vectors"))]
         {
             let settings = start.settings();
+            #[cfg(feature = "gpu-vectors")]
+            if let Some(&val) = settings.get(GPU_VECTORS) {
+                instance.set_gpu_vectors(val != 0);
+            }
+            #[cfg(feature = "overlays")]
             if let Some(&choice) = settings.get(OVERLAY) {
                 instance.choose_overlay(choice);
             }
         }
-        #[cfg(not(feature = "overlays"))]
+        #[cfg(all(not(feature = "overlays"), not(feature = "gpu-vectors")))]
         let _ = start;
         Ok(instance)
     }
 
+    #[cfg(feature = "gpu-vectors")]
+    fn set_gpu_vectors(&mut self, enabled: bool) {
+        if self.gpu_vectors != enabled {
+            #[cfg(unix)]
+            if !enabled && let Some(gpu) = &mut self.gpu {
+                gpu.invalidate_shared();
+            }
+            self.gpu_vectors = enabled;
+        }
+    }
+
     #[cfg(feature = "overlays")]
     fn choose_overlay(&mut self, value: i32) {
-        let choice = usize::try_from(value).unwrap_or_default();
         let file = self.overlay_files.and_then(|files| files.path(value));
-        self.overlay = match file {
-            Some(path) => std::fs::read(&path)
-                .map_err(|e| e.to_string())
-                .and_then(|bytes| vexemu_overlays::Overlay::from_file(&bytes, WIDTH, HEIGHT))
-                .map_err(|why| {
+        match file {
+            Some(path) => match std::fs::read(&path) {
+                Ok(bytes) => {
+                    self.overlay = vexemu_overlays::Overlay::from_file(&bytes, WIDTH, HEIGHT)
+                        .map_err(|why| {
+                            log::warn!(target: "vexemu", "the overlay {}: {why}", path.display());
+                        })
+                        .ok();
+                    #[cfg(feature = "gpu-vectors")]
+                    {
+                        self.overlay_svg_size = (0, 0);
+                        if vexemu_overlays::is_svg(&bytes) {
+                            self.overlay_native = None;
+                            self.overlay_svg = Some(bytes);
+                        } else {
+                            self.overlay_svg = None;
+                            self.overlay_native =
+                                vexemu_overlays::Overlay::from_file_native(&bytes, WIDTH, HEIGHT)
+                                    .map_err(|why| {
+                                        log::warn!(
+                                            target: "vexemu",
+                                            "native GPU overlay {}: {why}",
+                                            path.display()
+                                        );
+                                    })
+                                    .ok();
+                        }
+                    }
+                }
+                Err(why) => {
                     log::warn!(target: "vexemu", "the overlay {}: {why}", path.display());
-                })
-                .ok(),
-            None => vexemu_overlays::Overlay::builtin(choice, WIDTH, HEIGHT),
-        };
+                    self.overlay = None;
+                    #[cfg(feature = "gpu-vectors")]
+                    {
+                        self.overlay_native = None;
+                        self.overlay_svg = None;
+                        self.overlay_svg_size = (0, 0);
+                    }
+                }
+            },
+            None => {
+                self.overlay = None;
+                #[cfg(feature = "gpu-vectors")]
+                {
+                    self.overlay_native = None;
+                    self.overlay_svg = None;
+                    self.overlay_svg_size = (0, 0);
+                }
+            }
+        }
+        #[cfg(feature = "gpu-vectors")]
+        {
+            self.overlay_dirty = true;
+        }
+    }
+
+    #[cfg(feature = "gpu-vectors")]
+    fn ensure_gpu(&mut self, width: u32, height: u32, screen: &Screen<'_>) -> bool {
+        if self.gpu_failed {
+            return false;
+        }
+
+        // If an SVG overlay is active, re-rasterize it to the exact native viewport dimensions
+        // whenever the window size changes so both vectors and overlay stay 1:1 sharp.
+        #[cfg(feature = "overlays")]
+        if let Some(svg_bytes) = &self.overlay_svg
+            && self.overlay_svg_size != (width, height)
+        {
+            match vexemu_overlays::Overlay::from_svg(svg_bytes, width as usize, height as usize) {
+                Ok(ov) => {
+                    self.overlay_native = Some(ov);
+                    self.overlay_svg_size = (width, height);
+                    self.overlay_dirty = true;
+                }
+                Err(why) => {
+                    log::warn!(target: "vexemu", "SVG overlay rasterization failed: {why}");
+                    self.overlay_native = None;
+                    self.overlay_svg = None;
+                    self.overlay_dirty = true;
+                }
+            }
+        }
+
+        if self.gpu.is_none() {
+            let sharing = screen.sharing();
+            let pref = sharing.as_ref().map(|s| (s.devices.as_slice(), s.driver));
+            match vexemu_gpu_vectors::GpuVectorRenderer::new(pref) {
+                Ok(mut renderer) => {
+                    #[cfg(feature = "overlays")]
+                    if let Some(ov) = &self.overlay_native
+                        && let Err(why) = renderer.set_overlay(Some((
+                            ov.width() as u32,
+                            ov.height() as u32,
+                            ov.pixels(),
+                        )))
+                    {
+                        log::warn!(target: "vexemu", "GPU overlay upload failed: {why}");
+                    }
+                    self.overlay_dirty = false;
+                    self.gpu = Some(renderer);
+                }
+                Err(why) => {
+                    log::warn!(
+                        target: "vexemu",
+                        "GPU vector renderer unavailable ({why}); using CPU path"
+                    );
+                    self.gpu_failed = true;
+                    return false;
+                }
+            }
+        }
+
+        // Negotiate zero-copy Vulkan-to-OpenGL sharing once a window is open (`screen.sharing()`
+        // is `None` during pre-window initialization or headless runs).
+        if self.gpu_sharing == GpuSharing::Unknown
+            && let (Some(gl), Some(gpu)) = (screen.sharing(), &self.gpu)
+        {
+            let (dev, drv) = gpu.device_uuids();
+            self.gpu_sharing = if gpu.can_share() && gl.accepts(dev, drv) {
+                log::info!(
+                    target: "video",
+                    "GPU vector renderer active (zero-copy Vulkan/OpenGL sharing)"
+                );
+                GpuSharing::On
+            } else {
+                log::info!(target: "video", "GPU vector renderer active (host pixel upload)");
+                GpuSharing::Off
+            };
+        }
+
+        if self.overlay_dirty {
+            self.overlay_dirty = false;
+            if let Some(gpu) = &mut self.gpu {
+                #[cfg(feature = "overlays")]
+                let res = match &self.overlay_native {
+                    Some(ov) => {
+                        gpu.set_overlay(Some((ov.width() as u32, ov.height() as u32, ov.pixels())))
+                    }
+                    None => gpu.set_overlay(None),
+                };
+                #[cfg(not(feature = "overlays"))]
+                let res = gpu.set_overlay(None);
+                if let Err(why) = res {
+                    log::warn!(target: "vexemu", "GPU overlay upload failed: {why}");
+                }
+            }
+        }
+        true
+    }
+
+    #[cfg(feature = "gpu-vectors")]
+    fn present_gpu(&mut self, width: u32, height: u32, screen: &mut Screen<'_>) -> bool {
+        if !self.ensure_gpu(width, height, screen) {
+            return false;
+        }
+        let segments = self.console.vector_segments();
+
+        #[cfg(unix)]
+        if self.gpu_sharing == GpuSharing::On
+            && let Some(gpu) = &mut self.gpu
+        {
+            match gpu.render_shared(width, height, segments) {
+                Ok(frame) => {
+                    let imported = if frame.buffers.is_empty() {
+                        Ok(())
+                    } else {
+                        screen.share(
+                            frame
+                                .buffers
+                                .into_iter()
+                                .map(|b| SharedBuffer {
+                                    id: b.id,
+                                    memory: b.memory,
+                                    allocation: b.allocation,
+                                    size: b.size,
+                                    dedicated: b.dedicated,
+                                    ready: b.ready,
+                                    released: b.released,
+                                })
+                                .collect(),
+                        )
+                    };
+                    let shown = imported.and_then(|()| {
+                        screen.shared(SharedPicture {
+                            id: frame.id,
+                            size: (frame.width, frame.height),
+                            offset: 0,
+                            stride: frame.stride,
+                        })
+                    });
+                    if let Err(why) = shown {
+                        log::warn!(
+                            target: "video",
+                            "GPU vector sharing stopped ({why}); falling back to pixel upload"
+                        );
+                        gpu.invalidate_shared();
+                        self.gpu_sharing = GpuSharing::Off;
+                    } else {
+                        return true;
+                    }
+                }
+                Err(why) => {
+                    log::warn!(
+                        target: "video",
+                        "GPU vector shared render failed ({why}); falling back to pixel upload"
+                    );
+                    gpu.invalidate_shared();
+                    self.gpu_sharing = GpuSharing::Off;
+                }
+            }
+        }
+
+        if let Some(gpu) = &mut self.gpu {
+            let into = screen.pixels(width, height);
+            match gpu.render_pixels(width, height, segments, into) {
+                Ok(()) => return true,
+                Err(why) => {
+                    log::warn!(
+                        target: "vexemu",
+                        "GPU vector render failed ({why}); falling back to CPU path"
+                    );
+                    self.gpu_failed = true;
+                }
+            }
+        }
+        false
     }
 
     fn controller_from(input: &Input) -> Controller {
@@ -184,16 +505,43 @@ impl Console for Game {
     fn step(&mut self, input: &[Input; PLAYERS]) -> Result<(), String> {
         let p1 = Self::controller_from(&input[0]);
         let p2 = Self::controller_from(&input[1]);
+        #[cfg(feature = "gpu-vectors")]
+        {
+            let use_gpu = self.gpu_vectors && !self.gpu_failed;
+            self.skipped_cpu_raster = use_gpu;
+            self.console.run_frame_with_raster(Held { ports: [p1, p2] }, !use_gpu);
+        }
+        #[cfg(not(feature = "gpu-vectors"))]
         self.console.run_frame(Held { ports: [p1, p2] });
         Ok(())
     }
 
     fn reset(&mut self) -> bool {
         self.console.reset();
+        #[cfg(feature = "gpu-vectors")]
+        if let Some(gpu) = &mut self.gpu {
+            gpu.clear_persistence();
+        }
         true
     }
 
     fn present(&mut self, screen: &mut Screen<'_>) -> Result<(), String> {
+        #[cfg(feature = "gpu-vectors")]
+        if self.gpu_vectors {
+            let (raw_w, raw_h) = screen.viewport().unwrap_or((WIDTH as u32, HEIGHT as u32));
+            let (w, h) = vexemu_gpu_vectors::clamp_dimensions(raw_w, raw_h);
+            if self.present_gpu(w, h, screen) {
+                return Ok(());
+            }
+            if self.skipped_cpu_raster {
+                self.console.vector.finish_frame();
+                self.skipped_cpu_raster = false;
+            }
+        } else if self.skipped_cpu_raster {
+            self.console.vector.finish_frame();
+            self.skipped_cpu_raster = false;
+        }
+
         let into = screen.pixels(WIDTH as u32, HEIGHT as u32);
         #[cfg(feature = "overlays")]
         if let Some(overlay) = &self.overlay {
@@ -221,11 +569,16 @@ impl Console for Game {
     }
 
     fn set(&mut self, setting: usize, value: i32) {
+        #[cfg(feature = "gpu-vectors")]
+        if setting == GPU_VECTORS {
+            self.set_gpu_vectors(value != 0);
+            return;
+        }
         #[cfg(feature = "overlays")]
         if setting == OVERLAY {
             self.choose_overlay(value);
+            return;
         }
-        #[cfg(not(feature = "overlays"))]
         let _ = (setting, value);
     }
 
@@ -234,7 +587,14 @@ impl Console for Game {
     }
 
     fn load_state(&mut self, state: &[u8]) -> Result<(), String> {
-        self.console.load_state(state)
+        let res = self.console.load_state(state);
+        #[cfg(feature = "gpu-vectors")]
+        if res.is_ok()
+            && let Some(gpu) = &mut self.gpu
+        {
+            gpu.clear_persistence();
+        }
+        res
     }
 
     fn battery(&self) -> Option<&[u8]> {
@@ -290,7 +650,8 @@ mod tests {
 
     #[test]
     fn sound_aspect_and_default_monochrome_presentation_match_spec() {
-        let start = Start::for_tests(&[0]);
+        let defaults = vec![0i32; SETTINGS.len()];
+        let start = Start::for_tests(&defaults);
         let mut game = Game::load(&minimal_cart(), &start).unwrap();
         let idle = [Input::default(); PLAYERS];
         game.step(&idle).unwrap();
@@ -307,14 +668,27 @@ mod tests {
 
     #[cfg(feature = "overlays")]
     #[test]
-    fn choosing_overlay_tints_presented_frame_and_none_restores_monochrome() {
-        let start = Start::for_tests(&[0]);
+    fn player_svg_overlay_tints_presented_frame_and_none_restores_monochrome() {
+        let dir = std::env::temp_dir().join(format!("vexemu-svg-test-{}", std::process::id()));
+        let overlays = dir.join(vexemu_overlays::FOLDER);
+        std::fs::create_dir_all(&overlays).unwrap();
+        std::fs::write(
+            overlays.join("green.svg"),
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+                <rect x="0" y="0" width="100" height="100" fill="#00ff00" fill-opacity="0.5"/>
+            </svg>"##,
+        )
+        .unwrap();
+
+        let emu = forge_app::standalone::find_files(&EMULATOR, &dir);
+        let defaults = vec![0i32; emu.settings.len()];
+        let start = Start::for_tests(&defaults).with_settings(emu.settings);
         let mut game = Game::load(&minimal_cart(), &start).unwrap();
         let idle = [Input::default(); PLAYERS];
         game.step(&idle).unwrap();
         game.step(&idle).unwrap();
 
-        game.set(OVERLAY, 3); // Green phosphor overlay
+        game.set(OVERLAY, 1); // green.svg
         let (mut tinted, mut scratch) = (Vec::new(), Vec::new());
         game.present(&mut Screen::in_memory(&mut tinted, &mut scratch)).unwrap();
         assert_ne!(tinted, game.console.framebuffer());
@@ -323,5 +697,7 @@ mod tests {
         let mut mono = Vec::new();
         game.present(&mut Screen::in_memory(&mut mono, &mut scratch)).unwrap();
         assert_eq!(mono, game.console.framebuffer());
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

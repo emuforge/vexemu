@@ -13,16 +13,21 @@ publish.workspace = true
 workspace = true
 
 [features]
-default = ["activity", "overlays"]
+default = ["activity", "overlays", "gpu-vectors"]
 # Android's entry point (`android_main`), for this app's own APK. A front end linking multiple
 # cores turns this off (`default-features = false`).
 activity = []
-# Owner-added extra `extras/overlays`: translucent CRT color-filter overlays and player `.png`
+# Owner-added extra `extras/overlays`: translucent CRT color-filter overlays and player `.ovr`/`.png`
 # files from `overlays/` in the app's data folder. Defaults to "None" (pure monochrome P4 CRT).
 overlays = ["dep:vexemu-overlays", "dep:log"]
+# Owner-added extra `extras/gpu-vectors`: Vulkan high-resolution CRT vector beam renderer with
+# phosphor bloom and native-resolution GPU overlay compositing. Defaults to "CPU (480x640)";
+# disabled in WebAssembly and libretro builds so the pure CPU path stays lean and portable.
+gpu-vectors = ["dep:vexemu-gpu-vectors", "dep:log"]
 
 [dependencies]
 forge-app.workspace = true
 vexemu-core = { path = "../../crates/vexemu-core" }
 vexemu-overlays = { path = "../../extras/overlays", optional = true }
+vexemu-gpu-vectors = { path = "../../extras/gpu-vectors", optional = true }
 log = { version = "0.4", optional = true }

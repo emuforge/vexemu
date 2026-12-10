@@ -1,138 +1,119 @@
 //! Translucent CRT screen overlays for vexemu (an optional extra crate).
 //!
 //! Real GCE Vectrex cartridges shipped with translucent colored plastic overlays that clipped in
-//! front of the monochrome white-phosphor CRT. This extra applies either:
-//! - built-in original geometric color-filter overlays (choice `1..`), or
-//! - player-supplied `.ovr` (standard 540-wide little-endian ABGR4444 Vectrex overlay files) or
-//!   `.png` overlay images placed in the `overlays/` folder of the app's data directory
-//!   (`Values::Files`).
+//! front of the monochrome white-phosphor CRT. This extra decodes and composites player-supplied
+//! overlay files placed in the `overlays/` folder of the app's data directory (`Values::Files`):
+//! - `.svg` vector overlays (rasterized cleanly to any target resolution, including native GPU
+//!   viewport dimensions),
+//! - `.png` RGBA/RGB overlay images, and
+//! - `.ovr` standard 540-wide little-endian ABGR4444 Vectrex overlay files.
 //!
 //! Choice `0` (`"None"`) is the default and leaves `vexemu-core`'s pure monochrome P4 output
 //! untouched at zero runtime cost. Nothing in `crates/vexemu-core` depends on this crate; the app
-//! enables it by default behind the `overlays` Cargo feature.
+//! enables it by default behind the `overlays` Cargo feature, and `forge-app` persists each
+//! player's chosen overlay per game (`per_game: true`).
 #![forbid(unsafe_code)]
 
 use std::io::Cursor;
 
-/// Folder name inside the app's data directory for player-supplied `.png` overlays.
+use resvg::{tiny_skia, usvg};
+
+/// Folder name inside the app's data directory for player-supplied `.svg`, `.png`, and `.ovr` files.
 pub const FOLDER: &str = "overlays";
 
-/// Built-in overlay choices by name (`0` = `"None"`, pure monochrome P4 phosphor).
-pub const NAMES: [&str; 8] =
-    ["None", "Blue CRT", "Amber", "Green", "Space", "Arcade", "Starfield", "Arena"];
+/// Built-in choices before player files (`0` = `"None"`, pure monochrome P4 phosphor).
+pub const NAMES: [&str; 1] = ["None"];
 
-/// Pre-rasterized translucent plastic overlay matched to the framebuffer dimensions.
+/// Pre-rasterized translucent plastic overlay matched to a target resolution.
 #[derive(Clone, Debug)]
 pub struct Overlay {
     width: usize,
     height: usize,
-    /// Per-pixel `[r, g, b, ambient_alpha]` (`0..=255`).
+    /// Per-pixel straight (non-premultiplied) `[r, g, b, ambient_alpha]` (`0..=255`).
     ///
     /// `r, g, b` tint the glowing P4 white vector beam multiplicatively; `ambient_alpha` controls
-    /// how faintly the colored plastic sheet and frame lines appear on unlit CRT glass.
+    /// how faintly the colored plastic sheet and printed frame appear on unlit CRT glass.
     pixels: Vec<[u8; 4]>,
 }
 
-impl Overlay {
-    /// Build one of the built-in original overlays (`choice` in `1..NAMES.len()`).
-    /// Returns `None` for choice `0` (`"None"`) or out-of-range indices.
-    #[must_use]
-    pub fn builtin(choice: usize, width: usize, height: usize) -> Option<Self> {
-        if choice == 0 || choice >= NAMES.len() || width == 0 || height == 0 {
-            return None;
-        }
-        let mut pixels = vec![[255u8, 255, 255, 0]; width * height];
-        for y in 0..height {
-            let yn = (y * 1000) / height; // 0..999 top-to-bottom
-            for x in 0..width {
-                let xn = (x * 1000) / width; // 0..999 left-to-right
-                let border = x < 6 || x + 6 >= width || y < 6 || y + 6 >= height;
-                let px = match choice {
-                    // 1: Blue CRT — subtle curved cobalt-blue CRT glass tint
-                    1 => {
-                        let dx = (xn as i32 - 500).abs();
-                        let dy = (yn as i32 - 500).abs();
-                        let edge = dx > 465 || dy > 470;
-                        if edge { [90, 165, 255, 160] } else { [155, 210, 255, 70] }
-                    }
-                    // 2: Amber — warm monochrome amber CRT tint
-                    2 => [255, 185, 65, 45],
-                    // 3: Green — classic P1 green vector CRT tint
-                    3 => [95, 255, 130, 45],
-                    // 4: Space — crimson HUD bar, deep cobalt space field, cyan lower deck
-                    4 => {
-                        if border {
-                            [95, 180, 255, 210]
-                        } else if yn < 140 {
-                            [255, 95, 95, 125]
-                        } else if yn > 860 {
-                            [80, 225, 255, 125]
-                        } else {
-                            [115, 185, 255, 85]
-                        }
-                    }
-                    // 5: Arcade — yellow top score band, emerald center playfield, cyan bottom
-                    5 => {
-                        if border {
-                            [255, 220, 85, 210]
-                        } else if yn < 150 {
-                            [255, 225, 85, 120]
-                        } else if yn > 840 {
-                            [85, 225, 255, 120]
-                        } else {
-                            [95, 245, 145, 95]
-                        }
-                    }
-                    // 6: Starfield — indigo upper field, subtle gold reticle, azure lower cockpit
-                    6 => {
-                        let cross = ((xn as i32 - 500).abs() < 4 && (yn as i32 - 500).abs() < 45)
-                            || ((yn as i32 - 500).abs() < 4 && (xn as i32 - 500).abs() < 60);
-                        if border {
-                            [130, 155, 255, 210]
-                        } else if cross {
-                            [255, 215, 90, 220]
-                        } else if yn < 140 {
-                            [180, 135, 255, 115]
-                        } else if yn > 850 {
-                            [90, 200, 255, 120]
-                        } else {
-                            [135, 175, 255, 80]
-                        }
-                    }
-                    // 7: Arena — ruby top zone, bright amber center court, teal bottom zone
-                    7 => {
-                        let mid_line = (yn as i32 - 500).abs() < 3 && xn > 50 && xn < 950;
-                        if border || mid_line {
-                            [255, 160, 75, 210]
-                        } else if yn < 160 {
-                            [255, 100, 115, 120]
-                        } else if yn > 840 {
-                            [80, 230, 205, 120]
-                        } else {
-                            [255, 200, 105, 95]
-                        }
-                    }
-                    _ => [255, 255, 255, 0],
-                };
-                pixels[y * width + x] = px;
-            }
-        }
-        Some(Self { width, height, pixels })
-    }
+/// Returns `true` if `bytes` looks like an XML / SVG document.
+#[must_use]
+pub fn is_svg(bytes: &[u8]) -> bool {
+    let trimmed =
+        bytes.iter().position(|b| !b.is_ascii_whitespace()).map_or(&[][..], |i| &bytes[i..]);
+    let head = &trimmed[..trimmed.len().min(512)];
+    head.starts_with(b"<svg")
+        || head.starts_with(b"<?xml")
+        || head.starts_with(b"<!--")
+        || head.windows(4).any(|w| w == b"<svg")
+}
 
-    /// Decode a player-supplied `.ovr` or `.png` overlay file and scale it to `width × height`.
-    ///
-    /// Automatically detects PNG files by magic header (`\x89PNG`) and treats raw 16-bit
-    /// 540-pixel-wide files (multiples of 1,080 bytes) as standard Vectrex `.ovr` overlays.
+impl Overlay {
+    /// Decode a player-supplied `.svg`, `.png`, or `.ovr` overlay file and rasterize/scale it to
+    /// `width × height`.
     ///
     /// # Errors
     /// Returns an error message if the file format is unrecognized or malformed.
     pub fn from_file(bytes: &[u8], width: usize, height: usize) -> Result<Self, String> {
         if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
             Self::from_png(bytes, width, height)
+        } else if is_svg(bytes) {
+            Self::from_svg(bytes, width, height)
         } else {
             Self::from_ovr(bytes, width, height)
         }
+    }
+
+    /// Decode a player-supplied `.png` or `.ovr` overlay file at its native resolution without
+    /// downscaling, or rasterize an `.svg` file at `fallback_w × fallback_h`.
+    ///
+    /// # Errors
+    /// Returns an error message if the file format is unrecognized or malformed.
+    pub fn from_file_native(
+        bytes: &[u8],
+        fallback_w: usize,
+        fallback_h: usize,
+    ) -> Result<Self, String> {
+        if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            Self::from_png_native(bytes)
+        } else if is_svg(bytes) {
+            Self::from_svg(bytes, fallback_w, fallback_h)
+        } else {
+            Self::from_ovr_native(bytes)
+        }
+    }
+
+    /// Parse and rasterize an `.svg` vector overlay directly to `width × height`.
+    ///
+    /// # Errors
+    /// Returns an error message if `bytes` is not valid SVG or target dimensions are out of range.
+    pub fn from_svg(bytes: &[u8], width: usize, height: usize) -> Result<Self, String> {
+        if width == 0 || height == 0 || width > 4096 || height > 4096 {
+            return Err(format!("overlay SVG target dimensions {width}x{height} out of range"));
+        }
+        let opts = usvg::Options::default();
+        let tree =
+            usvg::Tree::from_data(bytes, &opts).map_err(|e| format!("invalid SVG overlay: {e}"))?;
+        let svg_size = tree.size();
+        if svg_size.width() <= 0.0 || svg_size.height() <= 0.0 {
+            return Err("SVG overlay has zero dimensions".into());
+        }
+
+        let mut pixmap = tiny_skia::Pixmap::new(width as u32, height as u32)
+            .ok_or_else(|| format!("could not allocate {width}x{height} SVG pixmap"))?;
+        let sx = (width as f32) / svg_size.width();
+        let sy = (height as f32) / svg_size.height();
+        let transform = tiny_skia::Transform::from_scale(sx, sy);
+        resvg::render(&tree, transform, &mut pixmap.as_mut());
+
+        // `tiny_skia::Pixmap` stores premultiplied RGBA; convert back to straight `[r, g, b, a]`
+        // so ambient lighting and beam color tinting match `.png` and `.ovr` identically.
+        let mut pixels = Vec::with_capacity(width * height);
+        for px in pixmap.pixels() {
+            let c = px.demultiply();
+            pixels.push([c.red(), c.green(), c.blue(), c.alpha()]);
+        }
+        Ok(Self { width, height, pixels })
     }
 
     /// Decode a standard Vectrex `.ovr` file (raw 540-pixel-wide little-endian `ABGR4444`:
@@ -175,6 +156,27 @@ impl Overlay {
             }
         }
         Ok(Self { width, height, pixels })
+    }
+
+    /// Decode a standard Vectrex `.ovr` file at its native `540 × H` resolution.
+    ///
+    /// # Errors
+    /// Returns an error message if `bytes` is empty, not a multiple of `540 * 2` bytes, or has an
+    /// unreasonable height.
+    pub fn from_ovr_native(bytes: &[u8]) -> Result<Self, String> {
+        const OVR_WIDTH: usize = 540;
+        const ROW_BYTES: usize = OVR_WIDTH * 2;
+        if bytes.is_empty() || !bytes.len().is_multiple_of(ROW_BYTES) {
+            return Err(format!(
+                "invalid .ovr overlay size {} bytes (expected a non-zero multiple of {ROW_BYTES})",
+                bytes.len()
+            ));
+        }
+        let src_h = bytes.len() / ROW_BYTES;
+        if !(64..=2048).contains(&src_h) {
+            return Err(format!(".ovr height {src_h} out of supported range"));
+        }
+        Self::from_ovr(bytes, OVR_WIDTH, src_h)
     }
 
     /// Decode a player-supplied `.png` file and scale it to `width × height`.
@@ -236,6 +238,20 @@ impl Overlay {
         Ok(Self { width, height, pixels })
     }
 
+    /// Decode a player-supplied `.png` file at its native dimensions.
+    ///
+    /// # Errors
+    /// Returns an error message if the file is not a valid PNG or exceeds safe dimensions.
+    pub fn from_png_native(bytes: &[u8]) -> Result<Self, String> {
+        let mut decoder = png::Decoder::new(Cursor::new(bytes));
+        decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+        let reader = decoder.read_info().map_err(|e| format!("invalid PNG overlay: {e}"))?;
+        let info = reader.info();
+        let w = info.width as usize;
+        let h = info.height as usize;
+        Self::from_png(bytes, w, h)
+    }
+
     /// Overlay width in pixels.
     #[must_use]
     pub const fn width(&self) -> usize {
@@ -248,15 +264,14 @@ impl Overlay {
         self.height
     }
 
+    /// Raw straight RGBA8888 pixels (`width * height` entries) for GPU texture upload.
+    #[must_use]
+    pub fn pixels(&self) -> &[[u8; 4]] {
+        &self.pixels
+    }
+
     /// Blend the monochrome P4 phosphor intensity buffer (`0..=255`) through this translucent
     /// plastic overlay into an RGBA8888 output slice.
-    ///
-    /// Models a real printed translucent acetate sheet placed in front of a monochrome CRT:
-    /// - Under room light, the tinted sheet and printed artwork/borders are visible even on dark
-    ///   glass (`ambient = color * alpha * ~0.45`, so opaque ink/borders stand out clearly while
-    ///   clear tinted film remains a subtle dark sheen).
-    /// - Where the white P4 electron beam glows behind the sheet, it illuminates the overlay's
-    ///   color at full brightness with a slight white-hot phosphor bloom at peak intensity.
     pub fn apply(&self, intensity: &[u8], dst_rgba: &mut [u8]) {
         for ((dst, &beam), &[tr, tg, tb, ta]) in
             dst_rgba.as_chunks_mut::<4>().0.iter_mut().zip(intensity.iter()).zip(self.pixels.iter())
@@ -264,18 +279,16 @@ impl Overlay {
             let b = u16::from(beam);
             let a = u16::from(ta);
             let hot = b.saturating_sub(210) >> 1;
-            // Scale ambient by ~0.45 at alpha=255 (`* 115 >> 16`) so printed artwork, borders, and
-            // colored zones are clearly visible on unlit glass without washing out glowing vectors.
             let amb_scale = (a * 115) >> 8;
             let amb_r = (u16::from(tr) * amb_scale) >> 8;
             let amb_g = (u16::from(tg) * amb_scale) >> 8;
             let amb_b = (u16::from(tb) * amb_scale) >> 8;
 
-            // Vectors shine brightly through the colored plastic; if an overlay pixel is pure black
-            // printed ink (`r, g, b` all near 0), keep a faint bleed-through so the beam stays visible.
-            let is_black_ink = tr < 24 && tg < 24 && tb < 24;
-            let (tint_r, tint_g, tint_b) = if is_black_ink {
-                (48u16, 48u16, 48u16)
+            let (tint_r, tint_g, tint_b) = if ta == 0 {
+                (255u16, 255u16, 255u16)
+            } else if tr < 24 && tg < 24 && tb < 24 {
+                let floor = if ta < 128 { 112u16 } else { 48u16 };
+                (floor, floor, floor)
             } else {
                 (u16::from(tr), u16::from(tg), u16::from(tb))
             };
@@ -293,18 +306,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn choice_zero_is_none_and_all_builtin_overlays_render_cleanly() {
-        assert!(Overlay::builtin(0, 480, 640).is_none());
-        for idx in 1..NAMES.len() {
-            let ov = Overlay::builtin(idx, 480, 640).expect("built-in overlay");
-            let mut intensity = vec![0u8; 480 * 640];
-            intensity[320 * 480 + 240] = 255;
-            let mut rgba = vec![0u8; 480 * 640 * 4];
-            ov.apply(&intensity, &mut rgba);
-            let center = &rgba[(320 * 480 + 240) * 4..(320 * 480 + 240) * 4 + 4];
-            assert_eq!(center[3], 0xFF);
-            assert!(center[0] > 0 || center[1] > 0 || center[2] > 0);
-        }
+    fn svg_overlay_rasterizes_to_arbitrary_dimensions_and_tints_vectors() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+            <rect x="0" y="0" width="100" height="100" fill="#00ff00" fill-opacity="0.5"/>
+        </svg>"##;
+        assert!(is_svg(svg));
+        let ov = Overlay::from_file(svg, 32, 48).unwrap();
+        assert_eq!((ov.width(), ov.height()), (32, 48));
+        let intensity = vec![200u8; 32 * 48];
+        let mut out = vec![0u8; 32 * 48 * 4];
+        ov.apply(&intensity, &mut out);
+        assert!(out[1] > 180 && out[0] < 20 && out[2] < 20 && out[3] == 0xFF);
     }
 
     #[test]
@@ -315,7 +327,6 @@ mod tests {
             enc.set_color(png::ColorType::Rgba);
             enc.set_depth(png::BitDepth::Eight);
             let mut writer = enc.write_header().unwrap();
-            // Solid green translucent sheet
             writer
                 .write_image_data(&[0, 255, 0, 200, 0, 255, 0, 200, 0, 255, 0, 200, 0, 255, 0, 200])
                 .unwrap();
@@ -329,7 +340,6 @@ mod tests {
 
     #[test]
     fn ovr_abgr4444_overlay_decodes_scales_and_tints_vectors() {
-        // Build a synthetic 540x720 .ovr filled with translucent yellow (R=15, G=15, B=0, A=3 -> [0xFF, 0x30])
         let mut ovr = vec![0u8; 540 * 720 * 2];
         for px in ovr.as_chunks_mut::<2>().0 {
             *px = [0xFF, 0x30];
@@ -342,8 +352,9 @@ mod tests {
     }
 
     #[test]
-    fn invalid_png_overlay_returns_error() {
+    fn invalid_overlay_returns_error() {
         assert!(Overlay::from_png(b"not a png", 360, 480).is_err());
+        assert!(Overlay::from_svg(b"<svg><broken", 360, 480).is_err());
         assert!(Overlay::from_file(b"not valid", 360, 480).is_err());
     }
 }
