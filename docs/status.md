@@ -20,15 +20,20 @@ on vexemu belongs in its compatibility database on emuforge.org, and never here.
 
 - **`apps/vexemu`:** Standalone desktop/Android `forge-app` shell with analog joystick + D-pad,
   4-button + Start mapping, 3:4 portrait aspect ratio, menu overlay, and the optional
-  `extras/overlays` extra enabled by default (defaulting to `"None"`).
-- **`extras/overlays` (`vexemu-overlays`):** Built-in original color-filter overlays plus `.ovr`
-  (540-wide ABGR4444) and `.png` player overlay loading from `<data_dir>/overlays/`.
+  `extras/overlays` and `extras/gpu-vectors` extras enabled by default (defaulting to `"None"` and
+  `"Off"`).
+- **`extras/overlays` (`vexemu-overlays`):** Loads player-supplied `.svg`, `.png`, and `.ovr`
+  (540-wide ABGR4444) overlays from `<data_dir>/overlays/` and saves the chosen overlay per game.
+- **`extras/gpu-vectors` (`vexemu-gpu-vectors`):** Optional Vulkan GPU vector renderer drawing
+  anti-aliased `MAX`-blended beam segments directly from `vexemu-core`'s `VectorSegment` stream at
+  exact window viewport resolution with native-resolution overlay compositing and zero-copy
+  Vulkan-to-OpenGL sharing on Linux.
 - **`apps/vexemu-libretro` & `apps/vexemu-wasm`:** Libretro and WebAssembly adapters over
-  `vexemu::CORE`.
+  `vexemu::CORE` (with `overlays` enabled and `gpu-vectors` disabled).
 - **`apps/vexemu-lab`:** Unattended `forge-sweep` compatibility lab (`games.tsv` populated with 37
   retail Vectrex releases).
-- **`apps/vexemu-dev`:** Headless CLI (`run`, `verify`, `reload`) plus opt-in `--features firmware`
-  boundary comparison (`compare`) via `forge-firmware`.
+- **`apps/vexemu-dev`:** Headless CLI (`run`, `verify`, `core`, `reload`) plus opt-in
+  `--features firmware` boundary comparison (`compare`) via `forge-firmware`.
 
 ## Commandments not kept yet
 

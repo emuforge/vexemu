@@ -44,7 +44,7 @@ here, and not to them.
 - Disassemblies, commented listings, or raw bytes of GCE's Vectrex EXEC ROM or built-in
   *Mine Storm* ROM.
 - Copyrighted GCE/Milton Bradley screen overlay artwork (our optional `extras/overlays` crate
-  provides original geometric color-filter overlays and loads player-supplied `.png` files).
+  loads only player-supplied `.svg`, `.png`, and `.ovr` files from the app's `overlays/` folder).
 
 ## Tools and shared crates
 

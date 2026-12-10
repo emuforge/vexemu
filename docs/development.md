@@ -25,10 +25,12 @@ cargo run --release -p vexemu -- /path/to/game.vec
 - **Formats:** `.vec`, `.bin`, `.rom` (and `.zip` archives via `forge-app`).
 - **Default controls:** Left analog stick / D-pad / arrows / W A S D for the joystick;
   west (`Button 1`), north (`Button 2`), south (`Button 3`), east or Start/Enter (`Button 4`).
-- **Overlays (`extras/overlays`):** Enabled by default via the `overlays` Cargo feature
-  (`default = ["activity", "overlays"]`). Choose **Settings → Overlay** in the menu (`F1` / `Esc`)
-  for built-in color filters, or drop `.ovr` (540-wide ABGR4444) or `.png` files into the
-  `overlays/` folder inside the app's data directory. Build without the extra via:
+- **Overlays (`extras/overlays`) and GPU vectors (`extras/gpu-vectors`):** Enabled by default via
+  Cargo features (`default = ["activity", "overlays", "gpu-vectors"]`). Drop `.svg`, `.png`, or
+  `.ovr` (540-wide ABGR4444) files into the `overlays/` folder inside the app's data directory and
+  choose **Settings → Overlay** in the menu (`F1` / `Esc`); each game's choice is remembered per
+  game. Enable **Settings → GPU vectors** for native-resolution Vulkan vector rendering. Build
+  without extras via:
 
   ```bash
   cargo check -p vexemu --no-default-features

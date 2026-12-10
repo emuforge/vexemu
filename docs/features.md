@@ -49,5 +49,13 @@ an optional crate that plugs in.
 - **`extras/overlays` (`vexemu-overlays`):** Pluggable translucent CRT screen-overlay extra
   (enabled by default in `apps/vexemu`, `vexemu-libretro`, and `vexemu-wasm` behind the `overlays`
   Cargo feature; defaults to `None` so core output and lab sweeps stay pure monochrome P4 vector).
-  Provides built-in geometric color-filter overlays and loads player-supplied `.ovr` (540-wide
-  ABGR4444) and `.png` overlays from the app's `overlays/` data folder.
+  Loads player-supplied `.svg`, `.png`, and `.ovr` (540-wide ABGR4444) overlays from the app's
+  `overlays/` data folder and remembers each game's chosen overlay per game (`per_game: true` in
+  `forge-app`).
+- **`extras/gpu-vectors` (`vexemu-gpu-vectors`):** Pluggable Vulkan GPU vector renderer extra
+  (enabled by default in native `apps/vexemu` behind the `gpu-vectors` Cargo feature; excluded from
+  `vexemu-wasm`, `vexemu-libretro`, and `--no-default-features` builds; defaults to `Off`). Draws
+  crisp 1-pixel anti-aliased `MAX`-blended vector segments directly from `vexemu-core`'s LLE
+  `VectorSegment` stream at the exact arbitrary/fractional window viewport resolution
+  (`Screen::viewport()`), with native-resolution `.svg`/`.png`/`.ovr` overlay compositing and
+  zero-copy Vulkan-to-OpenGL sharing on Linux.

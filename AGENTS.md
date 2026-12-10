@@ -27,13 +27,15 @@ work together. They all hold here. MUST, SHOULD and MAY are used as in RFC 2119.
 
 - Every crate has `#![forbid(unsafe_code)]`. A crate that cannot is named here,
   with the reason (`apps/vexemu` uses `#![deny(unsafe_code)]` only for Android's `#[unsafe(no_mangle)]`
-  `android_main`), and each `unsafe` block says why it is sound.
+  `android_main`; `extras/gpu-vectors` uses `unsafe` for Vulkan FFI via `ash` and Unix FD export),
+  and each `unsafe` block says why it is sound.
 - `crates/vexemu-core` is a pure, deterministic, stepped core with no window, sound device,
   gamepad, thread, file I/O, or front-end code. It has no dependency on any extra.
-- `extras/overlays` is an owner-added extra (`vexemu-overlays`): it is a workspace member and
-  enabled in `apps/vexemu` (and `vexemu-libretro`/`vexemu-wasm`) by default behind the `overlays`
-  Cargo feature, defaulting to `None` (pure monochrome P4 vector display) so standard measurements
-  and `vexemu-lab` run with zero overlay overhead.
+- `extras/overlays` (`vexemu-overlays`) and `extras/gpu-vectors` (`vexemu-gpu-vectors`) are
+  owner-added extras: both are workspace members enabled in `apps/vexemu` by default behind the
+  `overlays` and `gpu-vectors` Cargo features (`vexemu-libretro` and `vexemu-wasm` enable only
+  `overlays`), defaulting to `None` / `Off` so standard measurements and `vexemu-lab` run with
+  pure monochrome P4 CPU output and zero extra overhead.
 - Savestates use `forge-state` with versioned sections and layout tests.
 - Emulate the hardware. Never recognise a game in `crates/vexemu-core` to treat it specially.
 - **What the console itself runs is ours.** Our built-in EXEC ROM replacement (`$F000–$FFFF`, plus

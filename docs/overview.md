@@ -15,9 +15,13 @@ BIOS so players only need their own game cartridges. See [Attribution](../ATTRIB
 
 - Cycle-stepped MC68A09 CPU, MOS 6522 VIA, analog vector deflection model, and phosphor CRT
   rasterizer in `vexemu-core`, reusing `forge-ym2149` for AY-3-8912 audio and controller buttons.
+  Five bit-exact optimization passes cut CPU-mode frame time by 3.14× (and headless core time by
+  1.94×) across an 8-game benchmark suite; see [Performance](performance.md).
 - Clean-room built-in EXEC BIOS replacement (`$F000–$FFFF`) written from public interface
   documentation and observed cartridge behavior.
 - Optional screen-overlay extra (`extras/overlays`, enabled by default in the app and defaulting
-  to off) supporting built-in color-filter overlays and player-supplied `.png` overlays.
+  to off) loading player-supplied `.svg`, `.png`, and `.ovr` overlays with per-game selection.
+- Optional Vulkan GPU vector renderer extra (`extras/gpu-vectors`, enabled by default in the native
+  app and defaulting to off) rendering `VectorSegment` beams at native window viewport resolution.
 - Standalone app, libretro core, WebAssembly core, developer CLI (`vexemu-dev`), and unattended
   compatibility lab (`vexemu-lab`).

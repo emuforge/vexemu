@@ -8,12 +8,13 @@ How vexemu is put together, which clocks drive it, and how its processors and ch
 |---|---|
 | `crates/vex-m6809` | Standalone Motorola MC68A09 CPU core (`#![forbid(unsafe_code)]`, `forge-state` `Stateful`), communicating solely through the `Bus` trait (`read`, `fetch`, `write`, `idle`) |
 | `crates/vexemu-core` | Pure, deterministic stepped Vectrex console: memory bus, cartridge loader (`cartridge.rs`), MOS 6522 VIA + CD4052B analog mux (`via.rs`), analog CRT integrators and P4 phosphor rasterizer (`vector.rs`), GI AY-3-8912 PSG via `forge-ym2149` + external audio DAC (`audio.rs`), controller inputs (`input.rs`), and clean-room EXEC BIOS replacement (`exec.rs`) |
-| `extras/overlays` (`vexemu-overlays`) | Optional pluggable CRT overlay extra: built-in original color-filter overlays plus player-supplied `.ovr` (540-wide ABGR4444) and `.png` overlays from `overlays/` |
-| `apps/vexemu` | Standalone `forge-app` shell (`default = ["activity", "overlays"]`), desktop/Android entry points, button mapping, and `CORE` / `EMULATOR` definitions |
-| `apps/vexemu-libretro` | One-line `forge-libretro` adapter exporting `vexemu::CORE` |
-| `apps/vexemu-wasm` | One-line `forge-wasm` adapter exporting `vexemu::CORE` |
-| `apps/vexemu-lab` | Headless `forge-sweep` compatibility lab (`vexemu-core` only, no overlays active) |
-| `apps/vexemu-dev` | Headless developer CLI (`run`, `verify`, `reload`, and opt-in `--features firmware` `compare` via `forge-firmware`) |
+| `extras/overlays` (`vexemu-overlays`) | Optional pluggable CRT overlay extra: loads player-supplied `.svg`, `.png`, and `.ovr` (540-wide ABGR4444) overlays from `overlays/` with per-game selection |
+| `extras/gpu-vectors` (`vexemu-gpu-vectors`) | Optional pluggable Vulkan GPU vector renderer extra: draws anti-aliased `MAX`-blended `VectorSegment` beams at exact window viewport resolution with native-resolution overlay compositing and zero-copy Vulkan-to-OpenGL sharing |
+| `apps/vexemu` | Standalone `forge-app` shell (`default = ["activity", "overlays", "gpu-vectors"]`), desktop/Android entry points, button mapping, and `CORE` / `EMULATOR` definitions |
+| `apps/vexemu-libretro` | One-line `forge-libretro` adapter exporting `vexemu::CORE` (`overlays` enabled, `gpu-vectors` disabled) |
+| `apps/vexemu-wasm` | One-line `forge-wasm` adapter exporting `vexemu::CORE` (`overlays` enabled, `gpu-vectors` disabled) |
+| `apps/vexemu-lab` | Headless `forge-sweep` compatibility lab (`vexemu-core` only, no extras active) |
+| `apps/vexemu-dev` | Headless developer CLI (`run`, `verify`, `core`, `reload`, and opt-in `--features firmware` `compare` via `forge-firmware`) |
 
 ## Time and clocks
 
