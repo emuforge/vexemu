@@ -13,7 +13,7 @@ publish.workspace = true
 workspace = true
 
 [features]
-default = ["activity", "overlays", "gpu-vectors"]
+default = ["activity", "overlays", "gpu-vectors", "vector_tuning"]
 # Android's entry point (`android_main`), for this app's own APK. A front end linking multiple
 # cores turns this off (`default-features = false`).
 activity = []
@@ -24,9 +24,13 @@ overlays = ["dep:vexemu-overlays", "dep:log"]
 # phosphor bloom and native-resolution GPU overlay compositing. Defaults to "CPU (480x640)";
 # disabled in WebAssembly and libretro builds so the pure CPU path stays lean and portable.
 gpu-vectors = ["dep:vexemu-gpu-vectors", "dep:log"]
+# Default-built extra for CRT vector display tuning (phosphor persistence, line brightness,
+# bloom glow, and integer-upscaled software vector rendering). Zero cost at stock defaults.
+vector_tuning = ["dep:forge-extra-phosphor"]
 
 [dependencies]
 forge-app.workspace = true
+forge-extra-phosphor = { workspace = true, optional = true }
 vexemu-core = { path = "../../crates/vexemu-core" }
 vexemu-overlays = { path = "../../extras/overlays", optional = true }
 vexemu-gpu-vectors = { path = "../../extras/gpu-vectors", optional = true }

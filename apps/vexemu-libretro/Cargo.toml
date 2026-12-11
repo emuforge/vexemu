@@ -17,5 +17,5 @@ name = "vexemu_libretro"
 crate-type = ["cdylib"]
 
 [dependencies]
-vexemu = { path = "../vexemu", default-features = false, features = ["overlays"] }
+vexemu = { path = "../vexemu", default-features = false, features = ["overlays", "vector_tuning"] }
 forge-libretro.workspace = true

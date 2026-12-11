@@ -270,35 +270,119 @@ impl Overlay {
         &self.pixels
     }
 
+    /// Return straight RGBA8888 pixels modulated by `opacity_percent` (`0..=100`).
+    ///
+    /// At `100`, returns an exact copy of [`Self::pixels`]. At lower percentages, scales the
+    /// ambient plastic alpha down and blends the color filter tint toward neutral white so GPU
+    /// overlay compositing matches CPU opacity modulation.
+    #[must_use]
+    pub fn pixels_with_opacity(&self, opacity_percent: u8) -> Vec<[u8; 4]> {
+        let op = u16::from(opacity_percent.min(100));
+        if op == 100 {
+            return self.pixels.clone();
+        }
+        let inv = 100 - op;
+        self.pixels
+            .iter()
+            .map(|&[r, g, b, a]| {
+                if a == 0 {
+                    return [r, g, b, 0];
+                }
+                let nr = ((u16::from(r) * op + 255 * inv) / 100) as u8;
+                let ng = ((u16::from(g) * op + 255 * inv) / 100) as u8;
+                let nb = ((u16::from(b) * op + 255 * inv) / 100) as u8;
+                let na = ((u16::from(a) * op) / 100) as u8;
+                [nr, ng, nb, na]
+            })
+            .collect()
+    }
+
     /// Blend the monochrome P4 phosphor intensity buffer (`0..=255`) through this translucent
-    /// plastic overlay into an RGBA8888 output slice.
+    /// plastic overlay into an RGBA8888 output slice at full (`100%`) opacity.
     pub fn apply(&self, intensity: &[u8], dst_rgba: &mut [u8]) {
+        self.apply_with_opacity(intensity, dst_rgba, 100);
+    }
+
+    /// Blend the monochrome P4 phosphor intensity buffer (`0..=255`) through this translucent
+    /// plastic overlay into an RGBA8888 output slice, modulating tint and ambient strength by
+    /// `opacity_percent` (`0..=100`).
+    pub fn apply_with_opacity(&self, intensity: &[u8], dst_rgba: &mut [u8], opacity_percent: u8) {
+        let op = u16::from(opacity_percent.min(100));
+        let inv = 100 - op;
         for ((dst, &beam), &[tr, tg, tb, ta]) in
             dst_rgba.as_chunks_mut::<4>().0.iter_mut().zip(intensity.iter()).zip(self.pixels.iter())
         {
-            let b = u16::from(beam);
-            let a = u16::from(ta);
-            let hot = b.saturating_sub(210) >> 1;
-            let amb_scale = (a * 115) >> 8;
-            let amb_r = (u16::from(tr) * amb_scale) >> 8;
-            let amb_g = (u16::from(tg) * amb_scale) >> 8;
-            let amb_b = (u16::from(tb) * amb_scale) >> 8;
-
-            let (tint_r, tint_g, tint_b) = if ta == 0 {
-                (255u16, 255u16, 255u16)
-            } else if tr < 24 && tg < 24 && tb < 24 {
-                let floor = if ta < 128 { 112u16 } else { 48u16 };
-                (floor, floor, floor)
-            } else {
-                (u16::from(tr), u16::from(tg), u16::from(tb))
-            };
-
-            let r = (amb_r + ((b * tint_r) >> 8) + hot).min(255) as u8;
-            let g = (amb_g + ((b * tint_g) >> 8) + hot).min(255) as u8;
-            let bl = (amb_b + ((b * tint_b) >> 8) + hot).min(255) as u8;
-            *dst = [r, g, bl, 0xFF];
+            *dst = blend_overlay_pixel(beam, [tr, tg, tb, ta], op, inv);
         }
     }
+
+    /// Blend an arbitrarily scaled monochrome intensity buffer (`dst_w` by `dst_h`) through this
+    /// overlay with `opacity_percent` (`0..=100`), sampling nearest overlay texels.
+    pub fn apply_scaled(
+        &self,
+        intensity: &[u8],
+        dst_w: usize,
+        dst_h: usize,
+        dst_rgba: &mut [u8],
+        opacity_percent: u8,
+    ) {
+        if dst_w == self.width && dst_h == self.height {
+            self.apply_with_opacity(intensity, dst_rgba, opacity_percent);
+            return;
+        }
+        if dst_w == 0 || dst_h == 0 || self.width == 0 || self.height == 0 {
+            return;
+        }
+        let op = u16::from(opacity_percent.min(100));
+        let inv = 100 - op;
+        let out_px = dst_rgba.as_chunks_mut::<4>().0;
+        let rows = dst_h.min(intensity.len() / dst_w).min(out_px.len() / dst_w);
+        for y in 0..rows {
+            let sy = (y * self.height) / dst_h;
+            let ov_row = &self.pixels[sy * self.width..(sy + 1) * self.width];
+            let inten_row = &intensity[y * dst_w..(y + 1) * dst_w];
+            let dst_row = &mut out_px[y * dst_w..(y + 1) * dst_w];
+            for x in 0..dst_w {
+                let sx = (x * self.width) / dst_w;
+                dst_row[x] = blend_overlay_pixel(inten_row[x], ov_row[sx], op, inv);
+            }
+        }
+    }
+}
+
+#[inline(always)]
+fn blend_overlay_pixel(beam: u8, [tr, tg, tb, ta]: [u8; 4], op: u16, inv: u16) -> [u8; 4] {
+    let b = u16::from(beam);
+    let a = if op == 100 { u16::from(ta) } else { (u16::from(ta) * op) / 100 };
+    let hot = b.saturating_sub(210) >> 1;
+    let amb_scale = (a * 115) >> 8;
+    let amb_r = (u16::from(tr) * amb_scale) >> 8;
+    let amb_g = (u16::from(tg) * amb_scale) >> 8;
+    let amb_b = (u16::from(tb) * amb_scale) >> 8;
+
+    let (base_r, base_g, base_b) = if ta == 0 {
+        (255u16, 255u16, 255u16)
+    } else if tr < 24 && tg < 24 && tb < 24 {
+        let floor = if ta < 128 { 112u16 } else { 48u16 };
+        (floor, floor, floor)
+    } else {
+        (u16::from(tr), u16::from(tg), u16::from(tb))
+    };
+
+    let (tint_r, tint_g, tint_b) = if op == 100 {
+        (base_r, base_g, base_b)
+    } else {
+        (
+            (base_r * op + 242 * inv) / 100,
+            (base_g * op + 248 * inv) / 100,
+            (base_b * op + 255 * inv) / 100,
+        )
+    };
+
+    let r = (amb_r + ((b * tint_r) >> 8) + hot).min(255) as u8;
+    let g = (amb_g + ((b * tint_g) >> 8) + hot).min(255) as u8;
+    let bl = (amb_b + ((b * tint_b) >> 8) + hot).min(255) as u8;
+    [r, g, bl, 0xFF]
 }
 
 #[cfg(test)]
@@ -356,5 +440,25 @@ mod tests {
         assert!(Overlay::from_png(b"not a png", 360, 480).is_err());
         assert!(Overlay::from_svg(b"<svg><broken", 360, 480).is_err());
         assert!(Overlay::from_file(b"not valid", 360, 480).is_err());
+    }
+
+    #[test]
+    fn opacity_modulation_scales_ambient_and_tint_cleanly() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">
+            <rect x="0" y="0" width="10" height="10" fill="#00ff00" fill-opacity="0.8"/>
+        </svg>"##;
+        let ov = Overlay::from_svg(svg, 4, 4).unwrap();
+        let inten = vec![200u8; 16];
+        let mut full = vec![0u8; 64];
+        let mut half = vec![0u8; 64];
+        ov.apply_with_opacity(&inten, &mut full, 100);
+        ov.apply_with_opacity(&inten, &mut half, 50);
+        // At 50% opacity, red/blue bleed back toward neutral P4 white compared to 100% pure green.
+        assert!(half[0] > full[0], "expected warmer neutral blend at 50%: {half:?} vs {full:?}");
+        assert!(half[2] > full[2]);
+
+        let scaled_px = ov.pixels_with_opacity(50);
+        assert!(scaled_px[0][3] < ov.pixels()[0][3]);
+        assert_eq!(ov.pixels_with_opacity(100), ov.pixels());
     }
 }

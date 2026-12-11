@@ -40,6 +40,28 @@ const RING_SLOTS: usize = 3;
 /// Per-frame phosphor persistence decay factor (matches `PERSISTENCE_NUM / 256` in `vexemu-core`).
 const PERSISTENCE: f32 = 0.42;
 
+/// Stock anti-aliased 1-pixel beam radius in `beam.vert`.
+const STOCK_LINE_RADIUS: f32 = 0.70;
+
+/// Live-configurable CRT vector beam tuning parameters for [`GpuVectorRenderer`].
+///
+/// [`Default`] matches stock `vexemu-core` P4 CRT appearance identically.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VectorTuning {
+    /// Per-frame phosphor persistence factor (`0.0..=0.99`, stock `0.42`).
+    pub persistence: f32,
+    /// Beam brightness multiplier (`0.2..=1.8`, stock `1.0`).
+    pub brightness_scale: f32,
+    /// Beam half-width / bloom radius in pixels (`0.5..=3.0`, stock `0.70`).
+    pub line_radius: f32,
+}
+
+impl Default for VectorTuning {
+    fn default() -> Self {
+        Self { persistence: PERSISTENCE, brightness_scale: 1.0, line_radius: STOCK_LINE_RADIUS }
+    }
+}
+
 /// One Vulkan output buffer exported via `VK_KHR_external_memory_fd` and synchronized by two
 /// exported binary semaphores (`ready` and `released`), ready for `forge_app::screen::SharedBuffer`.
 #[cfg(unix)]
@@ -185,6 +207,7 @@ pub struct GpuVectorRenderer {
     shared: Option<(u32, u32, Vec<SharedSlot>)>,
     #[cfg(unix)]
     next_shared_id: u32,
+    tuning: VectorTuning,
 }
 
 impl GpuVectorRenderer {
@@ -416,7 +439,17 @@ impl GpuVectorRenderer {
             shared: None,
             #[cfg(unix)]
             next_shared_id: 1,
+            tuning: VectorTuning::default(),
         })
+    }
+
+    /// Update live CRT vector beam tuning parameters (persistence, brightness, bloom radius).
+    pub fn set_tuning(&mut self, tuning: VectorTuning) {
+        self.tuning = VectorTuning {
+            persistence: tuning.persistence.clamp(0.0, 0.99),
+            brightness_scale: tuning.brightness_scale.clamp(0.2, 1.8),
+            line_radius: tuning.line_radius.clamp(0.5, 3.0),
+        };
     }
 
     /// Physical device UUID and driver UUID (`VkPhysicalDeviceIDProperties`), for matching
@@ -522,7 +555,8 @@ impl GpuVectorRenderer {
             self.device.reset_fences(&[fence]).map_err(|e| format!("vkResetFences failed: {e}"))?;
         }
 
-        let seg_count = upload_segments(&self.slots[idx].segments, segments);
+        let seg_count =
+            upload_segments(&self.slots[idx].segments, segments, self.tuning.brightness_scale);
         let target = self.target.as_mut().ok_or("missing beam target")?;
         let shared_slots = &mut self.shared.as_mut().ok_or("missing shared buffers")?.2;
         let out_slot = &mut shared_slots[idx];
@@ -561,6 +595,7 @@ impl GpuVectorRenderer {
             need_clear,
             seg_count,
             self.overlay.has_overlay,
+            self.tuning,
             out_slot.buffer,
             out_bytes,
             OutputSync::Shared { queue_family: self.queue_family, acquire_from_external: was_used },
@@ -619,7 +654,8 @@ impl GpuVectorRenderer {
             self.device.reset_fences(&[fence]).map_err(|e| format!("vkResetFences failed: {e}"))?;
         }
 
-        let seg_count = upload_segments(&self.slots[idx].segments, segments);
+        let seg_count =
+            upload_segments(&self.slots[idx].segments, segments, self.tuning.brightness_scale);
         let target = self.target.as_mut().ok_or("missing beam target")?;
         let rb = &self.readback.as_ref().ok_or("missing readback buffer")?.2;
         let out_bytes = expected as u64;
@@ -655,6 +691,7 @@ impl GpuVectorRenderer {
             need_clear,
             seg_count,
             self.overlay.has_overlay,
+            self.tuning,
             rb.buffer,
             out_bytes,
             OutputSync::HostReadback,
@@ -823,7 +860,7 @@ enum OutputSync {
     HostReadback,
 }
 
-fn upload_segments(buf: &MappedBuffer, segments: &[VectorSegment]) -> u32 {
+fn upload_segments(buf: &MappedBuffer, segments: &[VectorSegment], brightness_scale: f32) -> u32 {
     let count = segments.len().min(MAX_SEGMENTS);
     if count == 0 {
         return 0;
@@ -831,8 +868,9 @@ fn upload_segments(buf: &MappedBuffer, segments: &[VectorSegment]) -> u32 {
     let dst = buf.ptr.cast::<GpuSegment>();
     for (i, seg) in segments.iter().take(count).enumerate() {
         let z = f32::from(seg.intensity & 0x7F);
-        // Match `Z_TO_BRIGHTNESS` gamma lift in `vexemu-core` (0.125..=1.0).
-        let bright = if z <= 0.0 { 0.0 } else { (32.0 + (z * 223.0) / 127.0) / 255.0 };
+        // Match `Z_TO_BRIGHTNESS` gamma lift in `vexemu-core` (0.125..=1.0), scaled by tuning.
+        let base = if z <= 0.0 { 0.0 } else { (32.0 + (z * 223.0) / 127.0) / 255.0 };
+        let bright = (base * brightness_scale).clamp(0.0, 1.0);
         let rec = GpuSegment {
             coords: [seg.x0 as f32, seg.y0 as f32, seg.x1 as f32, seg.y1 as f32],
             params: [bright, 0.0, 0.0, 0.0],
@@ -860,6 +898,7 @@ fn record_frame_commands(
     need_clear: bool,
     seg_count: u32,
     has_overlay: bool,
+    tuning: VectorTuning,
     out_buffer: vk::Buffer,
     out_bytes: u64,
     sync: OutputSync,
@@ -976,7 +1015,7 @@ fn record_frame_commands(
 
         if !need_clear {
             device.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, decay_pipeline);
-            let decay_bytes = PERSISTENCE.to_ne_bytes();
+            let decay_bytes = tuning.persistence.to_ne_bytes();
             device.cmd_push_constants(
                 cmd,
                 decay_layout,
@@ -991,8 +1030,7 @@ fn record_frame_commands(
             let push = BeamPush {
                 resolution: [target.width as f32, target.height as f32],
                 inv_max_coord: 1.0 / (MAX_COORD as f32),
-                // Constant thin 1-pixel anti-aliased line width regardless of output resolution.
-                line_radius: 0.70,
+                line_radius: tuning.line_radius,
             };
             device.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, beam_pipeline);
             device.cmd_bind_descriptor_sets(
