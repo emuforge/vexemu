@@ -14,7 +14,9 @@
 
 mod shaders;
 
-use std::ffi::{CStr, c_void};
+#[cfg(unix)]
+use std::ffi::CStr;
+use std::ffi::c_void;
 #[cfg(unix)]
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::ptr;
@@ -149,6 +151,7 @@ pub struct GpuVectorRenderer {
     instance: ash::Instance,
     device: ash::Device,
     queue: vk::Queue,
+    #[cfg(unix)]
     queue_family: u32,
     mem_props: vk::PhysicalDeviceMemoryProperties,
     device_uuid: [u8; 16],
@@ -240,16 +243,21 @@ impl GpuVectorRenderer {
             .queue_family_index(queue_family)
             .queue_priorities(&queue_priority)];
 
-        let mut ext_names: Vec<*const std::ffi::c_char> = Vec::new();
         #[cfg(unix)]
-        if can_share {
-            ext_names.push(ash::khr::external_memory_fd::NAME.as_ptr());
-            ext_names.push(ash::khr::external_semaphore_fd::NAME.as_ptr());
-        }
+        let ext_names: &[*const std::ffi::c_char] = if can_share {
+            &[
+                ash::khr::external_memory_fd::NAME.as_ptr(),
+                ash::khr::external_semaphore_fd::NAME.as_ptr(),
+            ]
+        } else {
+            &[]
+        };
+        #[cfg(not(unix))]
+        let ext_names: &[*const std::ffi::c_char] = &[];
 
         let device_info = vk::DeviceCreateInfo::default()
             .queue_create_infos(&queue_info)
-            .enabled_extension_names(&ext_names);
+            .enabled_extension_names(ext_names);
 
         // SAFETY: `physical` and `device_info` are valid; requested extensions were verified.
         let device = unsafe { instance.create_device(physical, &device_info, None) }
@@ -376,6 +384,7 @@ impl GpuVectorRenderer {
             instance,
             device,
             queue,
+            #[cfg(unix)]
             queue_family,
             mem_props,
             device_uuid,
