@@ -18,4 +18,6 @@ crate-type = ["cdylib"]
 
 [dependencies]
 vexemu = { path = "../vexemu", default-features = false, features = ["overlays", "vector_tuning"] }
+vexemu-core = { path = "../../crates/vexemu-core" }
+forge-c.workspace = true
 forge-libretro.workspace = true

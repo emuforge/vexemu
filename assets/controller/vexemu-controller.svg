@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 260" aria-label="Vectrex controller">
+  <defs>
+    <linearGradient id="vexShell" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#272D38"/>
+      <stop offset="100%" stop-color="#141820"/>
+    </linearGradient>
+    <linearGradient id="vexPlate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1A202B"/>
+      <stop offset="100%" stop-color="#0E1219"/>
+    </linearGradient>
+    <linearGradient id="vexCap" x1="0.2" y1="0.2" x2="0.8" y2="0.8">
+      <stop offset="0%" stop-color="#475569"/>
+      <stop offset="100%" stop-color="#1E293B"/>
+    </linearGradient>
+  </defs>
+  <!-- Bottom-left coiled cord strain relief nub (authentic Vectrex cable exit) -->
+  <rect x="64" y="204" width="16" height="14" rx="3" fill="#334155" stroke="#94A3B8" stroke-width="1.5"/>
+  <!-- Outer rectangular Vectrex controller shell -->
+  <rect x="30" y="54" width="340" height="152" rx="12" fill="url(#vexShell)" stroke="#CBD5E1" stroke-width="2"/>
+  <!-- Recessed dark faceplate with crisp vector-style border -->
+  <rect x="44" y="68" width="312" height="124" rx="6" fill="url(#vexPlate)" stroke="#94A3B8" stroke-width="1.6"/>
+  <!-- Brand-free decorative vector accent header bar -->
+  <line x1="168" y1="84" x2="294" y2="84" stroke="#38BDF8" stroke-width="1.6" opacity="0.7"/>
+  <line x1="168" y1="90" x2="262" y2="90" stroke="#94A3B8" stroke-width="1.2" opacity="0.5"/>
+  <!-- Start alias pill above Button 4 -->
+  <rect x="312" y="83" width="36" height="12" rx="6" fill="#252E3C" stroke="#94A3B8" stroke-width="1.4"/>
+  <!-- Left self-centering analog joystick well -->
+  <circle cx="106" cy="134" r="40" fill="#0B0F17" stroke="#94A3B8" stroke-width="1.8"/>
+  <circle cx="106" cy="134" r="32" fill="#161C27" stroke="#475569" stroke-width="1.3"/>
+  <!-- Cardinal directional markers around gate -->
+  <polygon points="106,96 102,103 110,103" fill="#64748B"/>
+  <polygon points="106,172 102,165 110,165" fill="#64748B"/>
+  <polygon points="68,134 75,130 75,138" fill="#64748B"/>
+  <polygon points="144,134 137,130 137,138" fill="#64748B"/>
+  <!-- Analog joystick thumbstick cap -->
+  <circle cx="106" cy="134" r="18" fill="url(#vexCap)" stroke="#CBD5E1" stroke-width="1.8"/>
+  <circle cx="106" cy="134" r="10" fill="#141923" stroke="#64748B" stroke-width="1.2"/>
+  <!-- Right 4 numbered action buttons in a crisp horizontal row (1, 2, 3, 4) -->
+  <rect x="172" y="122" width="176" height="52" rx="8" fill="#0D1119" stroke="#334155" stroke-width="1.3"/>
+  <!-- Button 1 -->
+  <circle cx="194" cy="148" r="15" fill="#E2E8F0" stroke="#94A3B8" stroke-width="2"/>
+  <path d="M192 143 L195 141 V155 M192 155 H198" fill="none" stroke="#1E293B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Button 2 -->
+  <circle cx="238" cy="148" r="15" fill="#E2E8F0" stroke="#94A3B8" stroke-width="2"/>
+  <path d="M234 144 C234 141 242 141 242 145 C242 148 234 151 234 155 H242" fill="none" stroke="#1E293B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Button 3 -->
+  <circle cx="282" cy="148" r="15" fill="#E2E8F0" stroke="#94A3B8" stroke-width="2"/>
+  <path d="M278 143 C279 141 286 141 286 145 C286 147 283 148 281 148 C284 148 286 150 286 152 C286 155 279 156 278 153" fill="none" stroke="#1E293B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Button 4 -->
+  <circle cx="326" cy="148" r="15" fill="#E2E8F0" stroke="#94A3B8" stroke-width="2"/>
+  <path d="M328 155 V141 L321 151 H331" fill="none" stroke="#1E293B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -1,0 +1,145 @@
+version = 1
+emulator = "vexemu"
+viewbox = [400, 260]
+
+[[control]]
+id = "up"
+label = "Digital Up"
+group = "dpad"
+shape = "dpad_arm"
+x = 0.265
+y = 0.377
+r = 0.025
+analog = false
+
+[[control]]
+id = "down"
+label = "Digital Down"
+group = "dpad"
+shape = "dpad_arm"
+x = 0.265
+y = 0.654
+r = 0.025
+analog = false
+
+[[control]]
+id = "left"
+label = "Digital Left"
+group = "dpad"
+shape = "dpad_arm"
+x = 0.175
+y = 0.515
+r = 0.025
+analog = false
+
+[[control]]
+id = "right"
+label = "Digital Right"
+group = "dpad"
+shape = "dpad_arm"
+x = 0.355
+y = 0.515
+r = 0.025
+analog = false
+
+[[control]]
+id = "stick_up"
+label = "Stick Up"
+group = "left_stick"
+shape = "stick"
+x = 0.265
+y = 0.431
+r = 0.025
+analog = false
+
+[[control]]
+id = "stick_down"
+label = "Stick Down"
+group = "left_stick"
+shape = "stick"
+x = 0.265
+y = 0.600
+r = 0.025
+analog = false
+
+[[control]]
+id = "stick_left"
+label = "Stick Left"
+group = "left_stick"
+shape = "stick"
+x = 0.210
+y = 0.515
+r = 0.025
+analog = false
+
+[[control]]
+id = "stick_right"
+label = "Stick Right"
+group = "left_stick"
+shape = "stick"
+x = 0.320
+y = 0.515
+r = 0.025
+analog = false
+
+[[control]]
+id = "button_1"
+label = "1"
+group = "face"
+shape = "circle"
+x = 0.485
+y = 0.569
+r = 0.038
+analog = false
+
+[[control]]
+id = "button_2"
+label = "2"
+group = "face"
+shape = "circle"
+x = 0.595
+y = 0.569
+r = 0.038
+analog = false
+
+[[control]]
+id = "button_3"
+label = "3"
+group = "face"
+shape = "circle"
+x = 0.705
+y = 0.569
+r = 0.038
+analog = false
+
+[[control]]
+id = "button_4"
+label = "4"
+group = "face"
+shape = "circle"
+x = 0.815
+y = 0.569
+r = 0.038
+analog = false
+
+[[control]]
+id = "start"
+label = "Start (4)"
+group = "center"
+shape = "pill"
+x = 0.825
+y = 0.342
+w = 0.090
+h = 0.046
+analog = false
+
+[[stick]]
+id = "left"
+label = "Analog Joystick"
+x_axis = ["stick_left", "stick_right"]
+y_axis = ["stick_down", "stick_up"]
+press = ""
+x = 0.265
+y = 0.515
+r = 0.088
+gate = "circle"
