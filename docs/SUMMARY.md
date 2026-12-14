@@ -2,15 +2,21 @@
 
 [vexemu](README.md)
 
+# Using and building
+
+- [Using vexemu](using.md)
 - [Status](status.md)
 - [Features](features.md)
-- [How it was made](how-it-was-made.md)
 - [Development](development.md)
+- [Releasing](releasing.md)
+- [Releases](releases.md)
 
 # Design
 
 - [Architecture](architecture.md)
 - [Performance](performance.md)
+- [Savestates](savestates.md)
+- [How it was made](how-it-was-made.md)
 
 # Hardware and formats
 
@@ -20,4 +26,4 @@
   - [Analog vector display and phosphor CRT](hw/vector.md)
   - [Sound and controllers](hw/sound.md)
   - [Cartridges and memory map](hw/cartridge.md)
-  - [EXEC BIOS replacement](hw/exec.md)
+  - [Built-in EXEC BIOS replacement](hw/exec.md)

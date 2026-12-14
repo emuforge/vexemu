@@ -1,31 +1,27 @@
 # Features
 
-vexemu has the
-[base](https://github.com/emuforge/harness/blob/main/guides/commandments.md#the-base)
-that every emuforge core has, and emulates the GCE Vectrex's hardware. **State** is
-*done*, *planned*, or *not for this console* with the reason.
+vexemu implements the
+[base](https://github.com/emuforge/harness/blob/main/guides/commandments.md#the-base) shared by
+emuforge emulators alongside GCE Vectrex hardware emulation. **State** is *done*, *started*,
+*planned*, or *not for this console* with the reason.
 
 ## The base
 
 | Feature | State |
 |---|---|
-| One binary with standard wrapping: standalone, `--core`, C API and libretro | planned (standalone, libretro, and Wasm done; single-binary `--core`/C API wait on forge) |
-| A game from its file on the command line, and the base's options | done |
-| The menu overlay, from forge: pause, savestates, controls, settings, reset and quit | done |
-| Window and fullscreen, aspect ratio, VSync, frame rate on screen, screenshots | done |
-| Sound and volume | done |
-| Gamepads on every port, plugged in at any time, and the keyboard | done |
-| Standard button mapping, with every control able to be mapped again | done |
-| The console's own saves | not for this console (retail Vectrex cartridges have no battery RAM) |
-| Ten savestate slots for each game, with pictures, and starting from a state | done |
-| Settings kept between runs, and changed while a game runs | done |
-| Rewind and fast forward, from forge (stepped core) | planned (waiting on forge-app) |
-| 3D picture options (render scale, FXAA, anisotropic filtering) | not for this console (2D analog vector CRT) |
-| Widescreen setting | not for this console (fixed 3:4 portrait CRT) |
-| Rumble | not for this console |
-| Disc or disk drive speed | not for this console (cartridges only) |
-| CPU execution mode choice | not for this console (1.5 MHz 6809 interpreter) |
-| Host performance profile | not for this console (low CPU cost) |
+| Standalone app, `--control`, `--core`, dual-export libretro + `forge-c` (`emuforge.h`) | done |
+| Zero-import WebAssembly core (`apps/vexemu-wasm`) | done |
+| Boot directly from cartridge image (`.vec`, `.bin`, `.rom`, `.zip`) without GCE EXEC ROM | done |
+| Shared `forge-app` menu overlay: pause, savestates, controls, settings, reset, quit | done |
+| Window, fullscreen, 3:4 portrait aspect ratio, integer scaling, VSync, FPS display, screenshots | done |
+| Audio output (44,100 Hz stereo) and volume control | done |
+| Up to two gamepads (analog stick + D-pad + 4 buttons + Start), hot-plugged, and keyboard port 1 | done |
+| Standard emuforge button mapping, customizable in menu | done |
+| Console saves | not for this console: retail Vectrex cartridges have no battery-backed save RAM |
+| Ten savestate slots with thumbnails, `--state` boot, and 1 KiB system RAM inspection hook | done |
+| Settings persisted between runs and applied live | done ([Using vexemu](using.md#settings)) |
+| Rewind and fast forward | done |
+| 3D picture options, widescreen, rumble, disc speed, CPU back end | not for this console: 2D portrait analog vector CRT cartridge console |
 
 ## The console's hardware
 
@@ -33,29 +29,23 @@ that every emuforge core has, and emulates the GCE Vectrex's hardware. **State**
 |---|---|
 | Cartridge files (`.vec`, `.bin`, `.rom`, headerless; `.zip` via `forge-app`) | done |
 | Timing standard (1.5 MHz E-clock, 50 Hz nominal refresh; hardware-identical worldwide) | done |
-| Standard cartridges up to 32 KiB (`$0000–$7FFF`) | done |
-| 64 KiB bankswitched cartridges via VIA `PB6` | done |
-| Two 4-button analog-joystick controllers (Ports 1 and 2) | done |
-| Built-in EXEC BIOS replacement (`$F000–$FFFF`, omitting copyrighted *Mine Storm*) | done |
+| Motorola MC68A09 CPU (`vex-m6809`, Pages 1 to 3, all indexed modes, interrupts, `CWAI`/`SYNC`) | done |
+| MOS 6522 VIA + CD4052B analog multiplexer (`T1`, `T2`, `SR`, `PB7` ramp, `PB5` comparator) | done |
+| Continuous 1.5 MHz analog X/Y CRT deflection integrators and P4 white-phosphor `480x640` rasterizer | done |
+| GI AY-3-8912 PSG (`forge-ym2149`) + external CD4052B audio DAC | done |
+| Standard cartridges up to 32 KiB (`$0000..$7FFF`) and 64 KiB `PB6`-bankswitched cartridges | done |
+| Two 4-button analog-joystick controllers (Ports 1 and 2) with `Analog` / `Digital` mode setting | done |
+| Built-in EXEC BIOS replacement (`$F000..$FFFF`, omitting copyrighted *Mine Storm*) | done |
 | Light Pen accessory | planned |
 | 3D Imager color shutter wheel accessory | planned |
 
 ## Extras
 
-Everything else is an
-[extra](https://github.com/emuforge/harness/blob/main/guides/commandments.md#extras):
-an optional crate that plugs in.
+[Extras](https://github.com/emuforge/harness/blob/main/guides/commandments.md#extras) are optional
+crates outside the pure core, built by default in `apps/vexemu` behind removable Cargo features:
 
-- **`extras/overlays` (`vexemu-overlays`):** Pluggable translucent CRT screen-overlay extra
-  (enabled by default in `apps/vexemu`, `vexemu-libretro`, and `vexemu-wasm` behind the `overlays`
-  Cargo feature; defaults to `None` so core output and lab sweeps stay pure monochrome P4 vector).
-  Loads player-supplied `.svg`, `.png`, and `.ovr` (540-wide ABGR4444) overlays from the app's
-  `overlays/` data folder and remembers each game's chosen overlay per game (`per_game: true` in
-  `forge-app`).
-- **`extras/gpu-vectors` (`vexemu-gpu-vectors`):** Pluggable Vulkan GPU vector renderer extra
-  (enabled by default in native `apps/vexemu` behind the `gpu-vectors` Cargo feature; excluded from
-  `vexemu-wasm`, `vexemu-libretro`, and `--no-default-features` builds; defaults to `Off`). Draws
-  crisp 1-pixel anti-aliased `MAX`-blended vector segments directly from `vexemu-core`'s LLE
-  `VectorSegment` stream at the exact arbitrary/fractional window viewport resolution
-  (`Screen::viewport()`), with native-resolution `.svg`/`.png`/`.ovr` overlay compositing and
-  zero-copy Vulkan-to-OpenGL sharing on Linux.
+| Extra | Cargo feature | State |
+|---|---|---|
+| Screen overlays (`extras/overlays`, `.svg`, `.png`, `.ovr` from `<data_dir>/overlays/`, per-game selection and `25%` to `100%` opacity) | `overlays` | done (enabled in standalone, libretro, and WebAssembly; defaults to `None`) |
+| Vulkan GPU vector renderer (`extras/gpu-vectors`, anti-aliased `MAX`-blended `VectorSegment` beams at native viewport resolution + native SVG overlay compositing + Linux zero-copy Vulkan/GL sharing) | `gpu-vectors` | done (native standalone app only; defaults to `Off`) |
+| CRT vector tuning (`forge-extra-phosphor` + scaled rasterizer: `Phosphor persistence`, `Line brightness` 1 to 9, `Bloom glow` Off/Low/Medium/High, `Software render scale` 1x to 3x) | `vector_tuning` | done (enabled in standalone, libretro, and WebAssembly; zero-cost at stock defaults) |

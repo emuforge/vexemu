@@ -19,8 +19,10 @@ work together. They all hold here. MUST, SHOULD and MAY are used as in RFC 2119.
   hardware documentation, chip data sheets, tests, and black-box game observations. **Do NOT read
   the source code of any other Vectrex or 6809 emulator** (VecX, ParaJVE, Vide, MAME, etc., in any
   language or HDL), and **do NOT read disassemblies or listings of GCE's EXEC ROM**.
-- `docs/status.md` says what works, `docs/features.md` which features there are,
-  and `ROADMAP.md` what comes next. Keep them true.
+- Keep `docs/` (including `docs/using.md`, `docs/status.md`, `docs/features.md`,
+  `docs/development.md`, `docs/releasing.md`, `docs/releases.md`, `docs/architecture.md`,
+  `docs/savestates.md`, `docs/hw/*.md`, and `ROADMAP.md`) in sync with code changes in the same
+  piece of work. Always update `docs/releases.md` on `main` before cutting a version tag.
 - `ATTRIBUTION.md` records every public source and tool used.
 
 ## Code

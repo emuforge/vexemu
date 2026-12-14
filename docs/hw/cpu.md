@@ -7,7 +7,7 @@ The GCE Vectrex runs a Motorola **MC68A09** 8-bit microprocessor clocked at **1.
 ## Implementation (`crates/vex-m6809`)
 
 `vex-m6809` is our own implementation of the MC6809 instruction set, written from the *Motorola
-MC6809–MC6809E Microprocessor Programming Manual* (M6809PM) and *MC6809 Data Sheet*.
+MC6809-MC6809E Microprocessor Programming Manual* (M6809PM) and *MC6809 Data Sheet*.
 
 ### Register set
 
@@ -17,12 +17,12 @@ MC6809–MC6809E Microprocessor Programming Manual* (M6809PM) and *MC6809 Data S
 | `X`, `Y` | 16 | Index registers |
 | `U`, `S` | 16 | User stack pointer (`U`) and hardware stack pointer (`S`) |
 | `PC` | 16 | Program counter |
-| `DP` | 8 | Direct page high address byte (cleared to `$00` on reset) |
+| `DP` | 8 | Direct page high address byte (cleared to `$00` on reset; EXEC uses `$D0` for VIA and `$C8` for RAM) |
 | `CC` | 8 | Condition codes (`E F H I N Z V C`) |
 
 ### Instruction coverage and timing
 
-- **Opcode pages:** Page 1 (`$00–$FF`), Page 2 (`$10` prefix: long conditional branches, `SWI2`,
+- **Opcode pages:** Page 1 (`$00..$FF`), Page 2 (`$10` prefix: long conditional branches, `SWI2`,
   `CMPD`, `CMPY`, `LDY`, `STY`, `LDS`, `STS`), and Page 3 (`$11` prefix: `SWI3`, `CMPU`, `CMPS`).
 - **Addressing modes:** Inherent, immediate, direct (`(DP << 8) | lo`), extended, relative (8- and
   16-bit), and all indexed postbyte forms (5-bit signed offset, `,R+`, `,R++`, `,-R`, `,--R`, `,R`,
@@ -34,10 +34,15 @@ MC6809–MC6809E Microprocessor Programming Manual* (M6809PM) and *MC6809 Data S
 - **Interrupts:** Edge-triggered `NMI` (inhibited after reset until the first load of `S`, per
   M6809PM), level-sensitive `FIRQ` (fast 3-byte stack frame with `E=0`) and `IRQ` (full 12-byte
   stack frame with `E=1`), software interrupts `SWI`/`SWI2`/`SWI3`, `CWAI`, `SYNC`, and `RTI`.
-- **Savestates:** Serialized via `forge-state` in section `6809` (version 1).
+- **Hardware vectors (`$FFF2..$FFFF`):** `SWI3` (`$FFF2`), `SWI2` (`$FFF4`), `FIRQ` (`$FFF6`),
+  `IRQ` (`$FFF8`), `SWI` (`$FFFA`), `NMI` (`$FFFC`), `RESET` (`$FFFE`).
+- **Savestates:** Serialized via `forge-state` in section `6809` (version 1) inside `VEXM`
+  ([Savestates](../savestates.md)).
 
-## Known simplifications
+## Sources and known simplifications
 
-- Undocumented/unassigned opcode slots (such as `$01`, `$02`, `$14`, `$15`) are treated as short
-  NOPs rather than undocumented hardware combinations; no Vectrex game is known to execute them.
-- Mixed 8-bit/16-bit `TFR`/`EXG` transfers extend 8-bit sources with `$FF` in the high byte.
+- **Sources:** Motorola *MC6809-MC6809E Microprocessor Programming Manual* (M6809PM) and *MC6809 /
+  MC6809E Data Sheet*.
+- **Simplifications:** Undocumented/unassigned opcode slots (such as `$01`, `$02`, `$14`, `$15`)
+  are treated as short NOPs rather than undocumented hardware combinations; mixed 8-bit/16-bit
+  `TFR`/`EXG` transfers extend 8-bit sources with `$FF` in the high byte.
