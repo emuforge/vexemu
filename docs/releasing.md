@@ -43,7 +43,7 @@ Published files (with `<prefix>` = `vexemu-<commit>` on `main` or `vexemu` on a 
 Every published artifact carries a GitHub build provenance attestation:
 
 ```sh
-gh attestation verify <file> --repo emuforge/vexemu
+gh attestation verify <file> --repo emuforge/vexemu --signer-repo emuforge/forge
 ```
 
 `vexemu --version` prints the version and commit/tag label the binary was built from.
