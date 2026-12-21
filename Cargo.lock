@@ -2648,14 +2648,14 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vex-m6809"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "forge-state",
 ]
 
 [[package]]
 name = "vexemu"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "forge-app",
  "forge-extra-phosphor",
@@ -2667,7 +2667,7 @@ dependencies = [
 
 [[package]]
 name = "vexemu-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "forge-state",
  "forge-ym2149",
@@ -2677,7 +2677,7 @@ dependencies = [
 
 [[package]]
 name = "vexemu-dev"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "forge-app",
  "forge-firmware",
@@ -2687,7 +2687,7 @@ dependencies = [
 
 [[package]]
 name = "vexemu-gpu-vectors"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "ash",
  "libc",
@@ -2696,7 +2696,7 @@ dependencies = [
 
 [[package]]
 name = "vexemu-lab"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "forge-app",
  "forge-sweep",
@@ -2705,7 +2705,7 @@ dependencies = [
 
 [[package]]
 name = "vexemu-libretro"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "forge-c",
  "forge-libretro",
@@ -2715,7 +2715,7 @@ dependencies = [
 
 [[package]]
 name = "vexemu-overlays"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "png",
  "resvg",
@@ -2723,7 +2723,7 @@ dependencies = [
 
 [[package]]
 name = "vexemu-wasm"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "forge-wasm",
  "vexemu",

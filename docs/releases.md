@@ -4,6 +4,15 @@ Versioned release notes for vexemu. Per-game test results live in the
 [compatibility database](https://emuforge.org/emulators/vexemu/compatibility/), never in release
 notes.
 
+## 0.1.2
+
+The same emulation as 0.1.1, with its GPU vectors in a game streamed from an emuforge server.
+
+- **Streaming from a server:** with **GPU vectors** on, the GPU draws the vectors at the stream's size and
+  hands each frame to the video encoder as a Linux dmabuf, without reading it back. The core that the
+  server streams now has the GPU renderer, which only the app had before.
+- **For front ends:** core interface 0.4 (`Screen::accepts_dmabuf` and `show_dmabuf`).
+
 ## 0.1.1
 
 The same emulation as 0.1.0, with the newer shared app and core interface from `forge`.
