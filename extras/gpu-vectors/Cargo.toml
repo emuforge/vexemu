@@ -15,3 +15,6 @@ workspace = true
 [dependencies]
 ash = "0.38.0"
 vexemu-core = { path = "../../crates/vexemu-core" }
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

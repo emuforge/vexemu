@@ -18,7 +18,7 @@ mod shaders;
 use std::ffi::CStr;
 use std::ffi::c_void;
 #[cfg(unix)]
-use std::os::fd::{FromRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::ptr;
 
 use ash::vk;
@@ -97,6 +97,34 @@ pub struct SharedFrame {
     pub height: u32,
     /// Row stride in bytes (`width * 4`).
     pub stride: u32,
+}
+
+/// **A frame drawn into a Linux dmabuf for a host that streams the game** ([`GpuVectorRenderer::render_dmabuf`]):
+/// linear RGBA8 (`DRM_FORMAT_ABGR8888`, `DRM_FORMAT_MOD_LINEAR`) from its first byte, which the host
+/// reads before it returns.
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DmabufFrame {
+    /// The dmabuf, the renderer's own until the size changes or it is dropped.
+    pub fd: RawFd,
+    /// Width and height in pixels.
+    pub size: (u32, u32),
+    /// Bytes from one row to the next: rows aligned to 256 bytes, as hardware encoders take them.
+    pub stride: u32,
+}
+
+/// The dmabuf a streaming host reads, and the tightly packed buffer the composite pass writes
+/// before its rows are copied there at the dmabuf's stride.
+#[cfg(unix)]
+struct DmabufTarget {
+    width: u32,
+    height: u32,
+    stride: u32,
+    packed: vk::Buffer,
+    packed_memory: vk::DeviceMemory,
+    out: vk::Buffer,
+    out_memory: vk::DeviceMemory,
+    fd: OwnedFd,
 }
 
 /// GPU-side segment record matching `struct GpuSegment` in `beam.vert` (`std430`, 32 bytes).
@@ -180,6 +208,8 @@ pub struct GpuVectorRenderer {
     driver_uuid: [u8; 16],
     can_share: bool,
     #[cfg(unix)]
+    can_dmabuf: bool,
+    #[cfg(unix)]
     ext_mem_fd: Option<ash::khr::external_memory_fd::Device>,
     #[cfg(unix)]
     ext_sem_fd: Option<ash::khr::external_semaphore_fd::Device>,
@@ -207,6 +237,8 @@ pub struct GpuVectorRenderer {
     shared: Option<(u32, u32, Vec<SharedSlot>)>,
     #[cfg(unix)]
     next_shared_id: u32,
+    #[cfg(unix)]
+    dmabuf: Option<DmabufTarget>,
     tuning: VectorTuning,
 }
 
@@ -255,8 +287,15 @@ impl GpuVectorRenderer {
             return Err("no Vulkan physical devices found".into());
         }
 
-        let PickedDevice { physical, queue_family, device_uuid, driver_uuid, can_share } =
-            pick_physical_device(&instance, &physicals, preferred)?;
+        let PickedDevice {
+            physical,
+            queue_family,
+            device_uuid,
+            driver_uuid,
+            can_share,
+            #[cfg(unix)]
+            can_dmabuf,
+        } = pick_physical_device(&instance, &physicals, preferred)?;
 
         // SAFETY: `physical` belongs to `instance`.
         let mem_props = unsafe { instance.get_physical_device_memory_properties(physical) };
@@ -267,20 +306,25 @@ impl GpuVectorRenderer {
             .queue_priorities(&queue_priority)];
 
         #[cfg(unix)]
-        let ext_names: &[*const std::ffi::c_char] = if can_share {
-            &[
-                ash::khr::external_memory_fd::NAME.as_ptr(),
-                ash::khr::external_semaphore_fd::NAME.as_ptr(),
-            ]
-        } else {
-            &[]
+        let ext_names: Vec<*const std::ffi::c_char> = {
+            let mut names = Vec::new();
+            if can_share || can_dmabuf {
+                names.push(ash::khr::external_memory_fd::NAME.as_ptr());
+            }
+            if can_share {
+                names.push(ash::khr::external_semaphore_fd::NAME.as_ptr());
+            }
+            if can_dmabuf {
+                names.push(ash::ext::external_memory_dma_buf::NAME.as_ptr());
+            }
+            names
         };
         #[cfg(not(unix))]
-        let ext_names: &[*const std::ffi::c_char] = &[];
+        let ext_names: Vec<*const std::ffi::c_char> = Vec::new();
 
         let device_info = vk::DeviceCreateInfo::default()
             .queue_create_infos(&queue_info)
-            .enabled_extension_names(ext_names);
+            .enabled_extension_names(&ext_names);
 
         // SAFETY: `physical` and `device_info` are valid; requested extensions were verified.
         let device = unsafe { instance.create_device(physical, &device_info, None) }
@@ -290,14 +334,11 @@ impl GpuVectorRenderer {
         let queue = unsafe { device.get_device_queue(queue_family, 0) };
 
         #[cfg(unix)]
-        let (ext_mem_fd, ext_sem_fd) = if can_share {
-            (
-                Some(ash::khr::external_memory_fd::Device::new(&instance, &device)),
-                Some(ash::khr::external_semaphore_fd::Device::new(&instance, &device)),
-            )
-        } else {
-            (None, None)
-        };
+        let ext_mem_fd = (can_share || can_dmabuf)
+            .then(|| ash::khr::external_memory_fd::Device::new(&instance, &device));
+        #[cfg(unix)]
+        let ext_sem_fd =
+            can_share.then(|| ash::khr::external_semaphore_fd::Device::new(&instance, &device));
 
         let pool_info = vk::CommandPoolCreateInfo::default()
             .flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER)
@@ -414,6 +455,8 @@ impl GpuVectorRenderer {
             driver_uuid,
             can_share,
             #[cfg(unix)]
+            can_dmabuf,
+            #[cfg(unix)]
             ext_mem_fd,
             #[cfg(unix)]
             ext_sem_fd,
@@ -439,6 +482,8 @@ impl GpuVectorRenderer {
             shared: None,
             #[cfg(unix)]
             next_shared_id: 1,
+            #[cfg(unix)]
+            dmabuf: None,
             tuning: VectorTuning::default(),
         })
     }
@@ -463,6 +508,14 @@ impl GpuVectorRenderer {
     #[must_use]
     pub const fn can_share(&self) -> bool {
         self.can_share
+    }
+
+    /// Whether frames can be drawn into a Linux dmabuf for a host that streams the game
+    /// ([`Self::render_dmabuf`]).
+    #[cfg(unix)]
+    #[must_use]
+    pub const fn can_dmabuf(&self) -> bool {
+        self.can_dmabuf
     }
 
     /// Clear accumulated phosphor persistence before the next rendered frame (for reset / load).
@@ -621,6 +674,106 @@ impl GpuVectorRenderer {
         Ok(SharedFrame { buffers: exported, id: out_slot.id, width, height, stride: width * 4 })
     }
 
+    /// **Renders `segments` at `(width, height)` into a Linux dmabuf** for a host that streams the
+    /// game: the composite pass writes a packed buffer, whose rows are copied into the dmabuf at
+    /// a 256-byte stride. The GPU has finished when this returns, so the host reads it at once.
+    ///
+    /// # Errors
+    /// Returns an error if dmabuf export is unsupported or Vulkan execution fails.
+    #[cfg(unix)]
+    pub fn render_dmabuf(
+        &mut self,
+        width: u32,
+        height: u32,
+        segments: &[VectorSegment],
+    ) -> Result<DmabufFrame, String> {
+        if !self.can_dmabuf {
+            return Err("VK_EXT_external_memory_dma_buf unavailable".into());
+        }
+        self.ensure_beam_target(width, height)?;
+        self.ensure_dmabuf(width, height)?;
+
+        let idx = self.slot_idx;
+        self.slot_idx = (self.slot_idx + 1) % RING_SLOTS;
+        let fence = self.slots[idx].fence;
+        // SAFETY: `fence` is valid.
+        unsafe {
+            self.device
+                .wait_for_fences(&[fence], true, u64::MAX)
+                .map_err(|e| format!("vkWaitForFences failed: {e}"))?;
+            self.device.reset_fences(&[fence]).map_err(|e| format!("vkResetFences failed: {e}"))?;
+        }
+
+        let seg_count =
+            upload_segments(&self.slots[idx].segments, segments, self.tuning.brightness_scale);
+        let target = self.target.as_mut().ok_or("missing beam target")?;
+        let out = self.dmabuf.as_ref().ok_or("missing dmabuf")?;
+        let out_bytes = u64::from(width) * u64::from(height) * 4;
+
+        update_composite_descriptor(
+            &self.device,
+            self.slots[idx].composite_set,
+            self.nearest_sampler,
+            target.view,
+            self.linear_sampler,
+            self.overlay.view,
+            out.packed,
+            out_bytes,
+        );
+
+        let cmd = self.slots[idx].cmd;
+        let need_clear = target.needs_clear;
+        target.needs_clear = false;
+
+        record_frame_commands(
+            &self.device,
+            cmd,
+            self.render_pass,
+            self.decay_layout,
+            self.decay_pipeline,
+            self.beam_layout,
+            self.beam_pipeline,
+            self.composite_layout,
+            self.composite_pipeline,
+            self.slots[idx].beam_set,
+            self.slots[idx].composite_set,
+            target,
+            need_clear,
+            seg_count,
+            self.overlay.has_overlay,
+            self.tuning,
+            out.packed,
+            out_bytes,
+            OutputSync::Dmabuf { dst: out.out, stride: out.stride },
+        )?;
+
+        let cmds = [cmd];
+        let submit = vk::SubmitInfo::default().command_buffers(&cmds);
+        // SAFETY: `cmd` and `fence` are valid; waited on at once, as the host reads the dmabuf
+        // as soon as this returns.
+        unsafe {
+            self.device
+                .queue_submit(self.queue, &[submit], fence)
+                .map_err(|e| format!("vkQueueSubmit failed: {e}"))?;
+            self.device
+                .wait_for_fences(&[fence], true, u64::MAX)
+                .map_err(|e| format!("vkWaitForFences (dmabuf) failed: {e}"))?;
+        }
+        Ok(DmabufFrame { fd: out.fd.as_raw_fd(), size: (width, height), stride: out.stride })
+    }
+
+    /// Drops the dmabuf, so that the next [`Self::render_dmabuf`] makes it again.
+    #[cfg(unix)]
+    pub fn invalidate_dmabuf(&mut self) {
+        if let Some(old) = self.dmabuf.take() {
+            // SAFETY: drain GPU work before freeing the dmabuf.
+            unsafe {
+                let _ = self.device.device_wait_idle();
+            }
+            destroy_dmabuf_target(&self.device, old);
+        }
+    }
+
     /// Render `segments` at `(width, height)` on the GPU and copy the RGBA8888 result into `dst`.
     ///
     /// Used when zero-copy OpenGL sharing is unavailable (headless tests, different GPUs, Windows,
@@ -760,6 +913,54 @@ impl GpuVectorRenderer {
     }
 
     #[cfg(unix)]
+    fn ensure_dmabuf(&mut self, width: u32, height: u32) -> Result<(), String> {
+        if let Some(t) = &self.dmabuf
+            && t.width == width
+            && t.height == height
+        {
+            return Ok(());
+        }
+        self.invalidate_dmabuf();
+        let ext_mem = self.ext_mem_fd.as_ref().ok_or("missing external_memory_fd")?;
+        let stride = (width * 4).next_multiple_of(256);
+        let usage = vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC;
+        let (packed, packed_memory) = create_device_buffer(
+            &self.device,
+            &self.mem_props,
+            u64::from(width) * u64::from(height) * 4,
+            usage,
+        )?;
+        let made = create_dmabuf_buffer(
+            &self.device,
+            &self.mem_props,
+            ext_mem,
+            (u64::from(stride) * u64::from(height)).next_multiple_of(4096),
+        );
+        let (out, out_memory, fd) = match made {
+            Ok(made) => made,
+            Err(why) => {
+                // SAFETY: `packed` was never used.
+                unsafe {
+                    self.device.destroy_buffer(packed, None);
+                    self.device.free_memory(packed_memory, None);
+                }
+                return Err(why);
+            }
+        };
+        self.dmabuf = Some(DmabufTarget {
+            width,
+            height,
+            stride,
+            packed,
+            packed_memory,
+            out,
+            out_memory,
+            fd,
+        });
+        Ok(())
+    }
+
+    #[cfg(unix)]
     fn ensure_shared_buffers(
         &mut self,
         width: u32,
@@ -816,6 +1017,10 @@ impl Drop for GpuVectorRenderer {
             if let Some((_, _, rb)) = self.readback.take() {
                 destroy_mapped_buffer(&self.device, rb);
             }
+            #[cfg(unix)]
+            if let Some(out) = self.dmabuf.take() {
+                destroy_dmabuf_target(&self.device, out);
+            }
             if let Some(target) = self.target.take() {
                 destroy_beam_target(&self.device, target);
             }
@@ -858,6 +1063,12 @@ enum OutputSync {
         acquire_from_external: bool,
     },
     HostReadback,
+    /// The packed output's rows are copied into a streaming host's dmabuf at its stride.
+    #[cfg(unix)]
+    Dmabuf {
+        dst: vk::Buffer,
+        stride: u32,
+    },
 }
 
 fn upload_segments(buf: &MappedBuffer, segments: &[VectorSegment], brightness_scale: f32) -> u32 {
@@ -1121,6 +1332,49 @@ fn record_frame_commands(
                     &[],
                 );
             }
+            #[cfg(unix)]
+            OutputSync::Dmabuf { dst, stride } => {
+                let to_copy = [vk::BufferMemoryBarrier::default()
+                    .src_access_mask(vk::AccessFlags::SHADER_WRITE)
+                    .dst_access_mask(vk::AccessFlags::TRANSFER_READ)
+                    .buffer(out_buffer)
+                    .offset(0)
+                    .size(out_bytes)];
+                device.cmd_pipeline_barrier(
+                    cmd,
+                    vk::PipelineStageFlags::COMPUTE_SHADER,
+                    vk::PipelineStageFlags::TRANSFER,
+                    vk::DependencyFlags::empty(),
+                    &[],
+                    &to_copy,
+                    &[],
+                );
+                let row = u64::from(target.width) * 4;
+                let regions: Vec<vk::BufferCopy> = (0..u64::from(target.height))
+                    .map(|r| {
+                        vk::BufferCopy::default()
+                            .src_offset(r * row)
+                            .dst_offset(r * u64::from(stride))
+                            .size(row)
+                    })
+                    .collect();
+                device.cmd_copy_buffer(cmd, out_buffer, dst, &regions);
+                let done = [vk::BufferMemoryBarrier::default()
+                    .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+                    .dst_access_mask(vk::AccessFlags::MEMORY_READ)
+                    .buffer(dst)
+                    .offset(0)
+                    .size(vk::WHOLE_SIZE)];
+                device.cmd_pipeline_barrier(
+                    cmd,
+                    vk::PipelineStageFlags::TRANSFER,
+                    vk::PipelineStageFlags::BOTTOM_OF_PIPE,
+                    vk::DependencyFlags::empty(),
+                    &[],
+                    &done,
+                    &[],
+                );
+            }
             OutputSync::HostReadback => {
                 let to_host = [vk::BufferMemoryBarrier::default()
                     .src_access_mask(vk::AccessFlags::SHADER_WRITE)
@@ -1151,6 +1405,8 @@ struct PickedDevice {
     device_uuid: [u8; 16],
     driver_uuid: [u8; 16],
     can_share: bool,
+    #[cfg(unix)]
+    can_dmabuf: bool,
 }
 
 fn pick_physical_device(
@@ -1195,6 +1451,8 @@ fn pick_physical_device(
         };
         #[cfg(not(unix))]
         let can_share = false;
+        #[cfg(unix)]
+        let can_dmabuf = exports_dmabuf(instance, phys);
 
         let mut score = match device_type {
             vk::PhysicalDeviceType::DISCRETE_GPU => 300,
@@ -1221,6 +1479,8 @@ fn pick_physical_device(
                     device_uuid: dev_uuid,
                     driver_uuid: drv_uuid,
                     can_share,
+                    #[cfg(unix)]
+                    can_dmabuf,
                 },
             ));
         }
@@ -1228,6 +1488,156 @@ fn pick_physical_device(
 
     best.map(|(_, picked)| picked)
         .ok_or_else(|| "no Vulkan device with graphics+compute queue found".into())
+}
+
+/// Whether `phys` exports a storage buffer's memory as a Linux dmabuf.
+#[cfg(unix)]
+fn exports_dmabuf(instance: &ash::Instance, phys: vk::PhysicalDevice) -> bool {
+    // SAFETY: `phys` belongs to `instance`.
+    let exts = unsafe { instance.enumerate_device_extension_properties(phys) }.unwrap_or_default();
+    let has = |target: &CStr| {
+        exts.iter().any(|e| {
+            // SAFETY: Vulkan guarantees null-terminated extension names.
+            unsafe { CStr::from_ptr(e.extension_name.as_ptr()) == target }
+        })
+    };
+    if !has(ash::khr::external_memory_fd::NAME) || !has(ash::ext::external_memory_dma_buf::NAME) {
+        return false;
+    }
+    let dma = vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT;
+    let info = vk::PhysicalDeviceExternalBufferInfo::default()
+        .usage(vk::BufferUsageFlags::TRANSFER_DST)
+        .handle_type(dma);
+    let mut props = vk::ExternalBufferProperties::default();
+    // SAFETY: a Vulkan 1.1 query on `phys`, which the instance was made for.
+    unsafe { instance.get_physical_device_external_buffer_properties(phys, &info, &mut props) };
+    let memory = props.external_memory_properties;
+    memory.external_memory_features.contains(vk::ExternalMemoryFeatureFlags::EXPORTABLE)
+        && memory.compatible_handle_types.contains(dma)
+}
+
+/// A device-local buffer of `size` bytes.
+#[cfg(unix)]
+fn create_device_buffer(
+    device: &ash::Device,
+    mem_props: &vk::PhysicalDeviceMemoryProperties,
+    size: u64,
+    usage: vk::BufferUsageFlags,
+) -> Result<(vk::Buffer, vk::DeviceMemory), String> {
+    let info = vk::BufferCreateInfo::default()
+        .size(size)
+        .usage(usage)
+        .sharing_mode(vk::SharingMode::EXCLUSIVE);
+    // SAFETY: `device` is valid.
+    let buffer = unsafe { device.create_buffer(&info, None) }
+        .map_err(|e| format!("vkCreateBuffer failed: {e}"))?;
+    // SAFETY: `buffer` belongs to `device`.
+    let reqs = unsafe { device.get_buffer_memory_requirements(buffer) };
+    let memory =
+        find_memory_type(mem_props, reqs.memory_type_bits, vk::MemoryPropertyFlags::DEVICE_LOCAL)
+            .and_then(|mem_type| {
+                let alloc = vk::MemoryAllocateInfo::default()
+                    .allocation_size(reqs.size)
+                    .memory_type_index(mem_type);
+                // SAFETY: `alloc` is valid for `device`.
+                unsafe { device.allocate_memory(&alloc, None) }
+                    .map_err(|e| format!("vkAllocateMemory failed: {e}"))
+            })
+            .and_then(|memory| {
+                // SAFETY: `memory` satisfies `buffer`'s requirements.
+                match unsafe { device.bind_buffer_memory(buffer, memory, 0) } {
+                    Ok(()) => Ok(memory),
+                    Err(e) => {
+                        // SAFETY: `memory` is unused.
+                        unsafe { device.free_memory(memory, None) };
+                        Err(format!("vkBindBufferMemory failed: {e}"))
+                    }
+                }
+            });
+    match memory {
+        Ok(memory) => Ok((buffer, memory)),
+        Err(why) => {
+            // SAFETY: `buffer` is unused.
+            unsafe { device.destroy_buffer(buffer, None) };
+            Err(why)
+        }
+    }
+}
+
+/// A device-local buffer of `size` bytes whose memory is exported as a Linux dmabuf
+/// (dedicated, `DMA_BUF_EXT`).
+#[cfg(unix)]
+fn create_dmabuf_buffer(
+    device: &ash::Device,
+    mem_props: &vk::PhysicalDeviceMemoryProperties,
+    ext_mem: &ash::khr::external_memory_fd::Device,
+    size: u64,
+) -> Result<(vk::Buffer, vk::DeviceMemory, OwnedFd), String> {
+    let handle_type = vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT;
+    let mut external = vk::ExternalMemoryBufferCreateInfo::default().handle_types(handle_type);
+    let info = vk::BufferCreateInfo::default()
+        .size(size)
+        .usage(vk::BufferUsageFlags::TRANSFER_DST)
+        .sharing_mode(vk::SharingMode::EXCLUSIVE)
+        .push_next(&mut external);
+    // SAFETY: `device` is valid and `external` outlives the call.
+    let buffer = unsafe { device.create_buffer(&info, None) }
+        .map_err(|e| format!("vkCreateBuffer(dmabuf) failed: {e}"))?;
+    // SAFETY: `buffer` belongs to `device`.
+    let reqs = unsafe { device.get_buffer_memory_requirements(buffer) };
+    let fail = |why: String, memory: Option<vk::DeviceMemory>| {
+        // SAFETY: neither is in use.
+        unsafe {
+            device.destroy_buffer(buffer, None);
+            if let Some(memory) = memory {
+                device.free_memory(memory, None);
+            }
+        }
+        Err(why)
+    };
+    let mem_type = match find_memory_type(
+        mem_props,
+        reqs.memory_type_bits,
+        vk::MemoryPropertyFlags::DEVICE_LOCAL,
+    ) {
+        Ok(t) => t,
+        Err(why) => return fail(why, None),
+    };
+    let mut export = vk::ExportMemoryAllocateInfo::default().handle_types(handle_type);
+    let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().buffer(buffer);
+    let alloc = vk::MemoryAllocateInfo::default()
+        .allocation_size(reqs.size)
+        .memory_type_index(mem_type)
+        .push_next(&mut export)
+        .push_next(&mut dedicated);
+    // SAFETY: `alloc` and its chain are valid for this call.
+    let memory = match unsafe { device.allocate_memory(&alloc, None) } {
+        Ok(memory) => memory,
+        Err(e) => return fail(format!("vkAllocateMemory(dmabuf) failed: {e}"), None),
+    };
+    // SAFETY: `memory` satisfies `buffer`'s requirements.
+    if let Err(e) = unsafe { device.bind_buffer_memory(buffer, memory, 0) } {
+        return fail(format!("vkBindBufferMemory(dmabuf) failed: {e}"), Some(memory));
+    }
+    let fd_info = vk::MemoryGetFdInfoKHR::default().memory(memory).handle_type(handle_type);
+    // SAFETY: `memory` was allocated for export as a dmabuf.
+    let raw = match unsafe { ext_mem.get_memory_fd(&fd_info) } {
+        Ok(raw) => raw,
+        Err(e) => return fail(format!("vkGetMemoryFdKHR(dmabuf) failed: {e}"), Some(memory)),
+    };
+    // SAFETY: Vulkan handed this process the descriptor.
+    Ok((buffer, memory, unsafe { OwnedFd::from_raw_fd(raw) }))
+}
+
+#[cfg(unix)]
+fn destroy_dmabuf_target(device: &ash::Device, target: DmabufTarget) {
+    // SAFETY: the caller drained the GPU; the descriptor closes with `target.fd`.
+    unsafe {
+        device.destroy_buffer(target.packed, None);
+        device.free_memory(target.packed_memory, None);
+        device.destroy_buffer(target.out, None);
+        device.free_memory(target.out_memory, None);
+    }
 }
 
 fn find_memory_type(

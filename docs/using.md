@@ -73,7 +73,7 @@ Vectrex setting applies immediately without resetting the game.
 | Overlay *(extra)* | `overlay` | `None`, plus any `.svg`, `.png`, or `.ovr` file in `overlays/` | Immediately | Per-game |
 | Overlay opacity *(extra)* | `overlay_opacity` | `25%` to `100%` in `25%` steps (default `100%`) | Immediately | Per-game |
 | Joystick mode | `stick_mode` | `Analog`, `Digital` | Immediately | Global |
-| GPU vectors *(extra, native app only)* | `gpu_vectors` | Off (default) / On | Immediately | Global |
+| GPU vectors *(extra; app, and a core streamed from a server)* | `gpu_vectors` | Off (default) / On | Immediately | Global |
 | Phosphor persistence *(extra)* | `phosphor` | `Off`, `Simple (50%)`, `60% (Stella)`, `65%`, `75%`, `85%`, `95%` | Immediately | Global |
 | Line brightness *(extra)* | `line_brightness` | `1` to `9` (`5 (Default)` default) | Immediately | Global |
 | Bloom glow *(extra)* | `bloom_brightness` | `Off`, `Low`, `Medium`, `High` | Immediately | Global |
@@ -88,8 +88,9 @@ Notes on settings:
   on resize.
 - **GPU vectors (`gpu-vectors` feature):** Uses Vulkan (`ash`) to draw crisp anti-aliased
   `MAX`-blended beam segments directly from `vexemu-core`'s `VectorSegment` stream at native window
-  viewport resolution (with zero-copy Vulkan-to-OpenGL sharing on Linux when supported). Falls back
-  cleanly to the CPU path if no Vulkan driver is available.
+  viewport resolution (with zero-copy Vulkan-to-OpenGL sharing on Linux when supported). Streamed
+  from an emuforge server, the GPU draws at the stream's size and hands each frame to the video
+  encoder as a Linux dmabuf. Falls back cleanly to the CPU path if no Vulkan driver is available.
 - **Vector tuning (`vector_tuning` feature):** Works across standalone, libretro, and WebAssembly;
   when at stock defaults (`Off` / `5 (Default)` / `Off` / `1x`), allocates zero extra buffers.
 

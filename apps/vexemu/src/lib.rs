@@ -8,7 +8,9 @@
 
 use forge_app::screen::Screen;
 #[cfg(all(feature = "gpu-vectors", unix))]
-use forge_app::screen::{SharedBuffer, SharedPicture};
+use forge_app::screen::{
+    DRM_FORMAT_ABGR8888, DRM_FORMAT_MOD_LINEAR, DmabufPicture, SharedBuffer, SharedPicture,
+};
 #[cfg(feature = "overlays")]
 use forge_app::standalone::Files;
 use forge_app::standalone::{
@@ -473,6 +475,9 @@ struct Game {
     gpu_failed: bool,
     #[cfg(feature = "gpu-vectors")]
     gpu_sharing: GpuSharing,
+    /// Whether frames go to a streaming host as dmabufs: tried while `Unknown`.
+    #[cfg(feature = "gpu-vectors")]
+    gpu_dmabuf: GpuSharing,
     #[cfg(any(feature = "gpu-vectors", feature = "vector_tuning"))]
     skipped_cpu_raster: bool,
     #[cfg(feature = "vector_tuning")]
@@ -522,6 +527,8 @@ impl Game {
             gpu_failed: false,
             #[cfg(feature = "gpu-vectors")]
             gpu_sharing: GpuSharing::Unknown,
+            #[cfg(feature = "gpu-vectors")]
+            gpu_dmabuf: GpuSharing::Unknown,
             #[cfg(any(feature = "gpu-vectors", feature = "vector_tuning"))]
             skipped_cpu_raster: false,
             #[cfg(feature = "vector_tuning")]
@@ -797,6 +804,42 @@ impl Game {
             return false;
         }
         let segments = self.console.vector_segments();
+
+        // A host that streams the game takes each frame where the GPU drew it.
+        #[cfg(unix)]
+        if self.gpu_dmabuf != GpuSharing::Off
+            && screen.accepts_dmabuf()
+            && let Some(gpu) = &mut self.gpu
+        {
+            let shown = if gpu.can_dmabuf() {
+                gpu.render_dmabuf(width, height, segments).and_then(|frame| {
+                    screen.dmabuf(DmabufPicture {
+                        fd: frame.fd,
+                        size: frame.size,
+                        offset: 0,
+                        stride: frame.stride,
+                        drm_format: DRM_FORMAT_ABGR8888,
+                        modifier: DRM_FORMAT_MOD_LINEAR,
+                    })
+                })
+            } else {
+                Err("Vulkan dmabuf export unavailable".into())
+            };
+            match shown {
+                Ok(()) => {
+                    if self.gpu_dmabuf == GpuSharing::Unknown {
+                        log::info!(target: "video", "GPU vector renderer active (zero-copy dmabuf)");
+                        self.gpu_dmabuf = GpuSharing::On;
+                    }
+                    return true;
+                }
+                Err(why) => {
+                    log::warn!(target: "video", "GPU vector dmabuf stopped ({why}); using pixels");
+                    gpu.invalidate_dmabuf();
+                    self.gpu_dmabuf = GpuSharing::Off;
+                }
+            }
+        }
 
         #[cfg(unix)]
         if self.gpu_sharing == GpuSharing::On
