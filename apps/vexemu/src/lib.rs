@@ -478,6 +478,8 @@ struct Game {
     /// Whether frames go to a streaming host as dmabufs: tried while `Unknown`.
     #[cfg(feature = "gpu-vectors")]
     gpu_dmabuf: GpuSharing,
+    #[cfg(all(feature = "gpu-vectors", any(target_os = "android", target_os = "macos")))]
+    gpu_pictures: forge_app::gpu_picture::GpuPictures,
     #[cfg(any(feature = "gpu-vectors", feature = "vector_tuning"))]
     skipped_cpu_raster: bool,
     #[cfg(feature = "vector_tuning")]
@@ -529,6 +531,8 @@ impl Game {
             gpu_sharing: GpuSharing::Unknown,
             #[cfg(feature = "gpu-vectors")]
             gpu_dmabuf: GpuSharing::Unknown,
+            #[cfg(all(feature = "gpu-vectors", any(target_os = "android", target_os = "macos")))]
+            gpu_pictures: forge_app::gpu_picture::GpuPictures::default(),
             #[cfg(any(feature = "gpu-vectors", feature = "vector_tuning"))]
             skipped_cpu_raster: false,
             #[cfg(feature = "vector_tuning")]
@@ -804,6 +808,28 @@ impl Game {
             return false;
         }
         let segments = self.console.vector_segments();
+
+        // Android and macOS show the picture from where the GPU drew it (AHardwareBuffer / IOSurface).
+        #[cfg(any(target_os = "android", target_os = "macos"))]
+        if let Some(gpu) = &mut self.gpu
+            && gpu.shows_pictures()
+            && self.gpu_pictures.wanted(screen)
+        {
+            let shown = match gpu.render_picture(width, height, segments) {
+                Ok(Some(picture)) => self.gpu_pictures.show(screen, picture),
+                Ok(None) => Ok(()),
+                Err(why) => {
+                    self.gpu_pictures.give_up(screen);
+                    Err(why)
+                }
+            };
+            match shown {
+                Ok(()) => return true,
+                Err(why) => {
+                    log::warn!(target: "video", "GPU vector pictures are copied from now on: {why}");
+                }
+            }
+        }
 
         // A host that streams the game takes each frame where the GPU drew it.
         #[cfg(unix)]

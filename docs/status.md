@@ -28,8 +28,9 @@ on vexemu belongs in the
   (540-wide ABGR4444) overlays from `<data_dir>/overlays/` with per-game selection and opacity.
 - **`extras/gpu-vectors` (`vexemu-gpu-vectors`):** Optional Vulkan GPU vector renderer drawing
   anti-aliased `MAX`-blended beam segments directly from `vexemu-core`'s `VectorSegment` stream at
-  exact window viewport resolution with native-resolution overlay compositing and zero-copy
-  Vulkan-to-OpenGL sharing on Linux.
+  exact window viewport resolution with native-resolution overlay compositing, zero-copy
+  presentation on Linux (Vulkan-to-OpenGL sharing), Android (`AHardwareBuffer`), and macOS
+  (`IOSurface` via MoltenVK), and Linux dmabufs for streaming.
 - **`vector_tuning` (`forge-extra-phosphor` + scaled rasterizer):** Phosphor persistence, line
   brightness (`1` to `9`), bloom glow (`Off`/`Low`/`Medium`/`High`), and `1x` to `3x` software
   render scale across standalone, libretro, and WebAssembly.

@@ -14,7 +14,7 @@
 
 mod shaders;
 
-#[cfg(unix)]
+#[cfg(any(unix, target_os = "macos", target_os = "ios"))]
 use std::ffi::CStr;
 use std::ffi::c_void;
 #[cfg(unix)]
@@ -22,6 +22,8 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::ptr;
 
 use ash::vk;
+#[cfg(any(target_os = "android", target_os = "macos"))]
+pub use forge_gpu_picture::Frame as PictureFrame;
 use vexemu_core::VectorSegment;
 use vexemu_core::vector::MAX_COORD;
 
@@ -239,7 +241,60 @@ pub struct GpuVectorRenderer {
     next_shared_id: u32,
     #[cfg(unix)]
     dmabuf: Option<DmabufTarget>,
+    #[cfg(any(target_os = "android", target_os = "macos"))]
+    pictures: Option<forge_gpu_picture::Ring>,
+    #[cfg(any(target_os = "android", target_os = "macos"))]
+    picture_out: Option<(u32, u32, vk::Buffer, vk::DeviceMemory)>,
     tuning: VectorTuning,
+}
+
+fn load_vulkan_entry() -> Result<ash::Entry, String> {
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    {
+        let mut candidates = Vec::new();
+        #[cfg(target_os = "macos")]
+        {
+            if let Ok(exe) = std::env::current_exe()
+                && let Some(contents) = exe.parent().and_then(std::path::Path::parent)
+            {
+                candidates.push(contents.join("Frameworks/libMoltenVK.dylib"));
+            }
+            candidates.extend(
+                [
+                    "libvulkan.1.dylib",
+                    "libvulkan.dylib",
+                    "/opt/homebrew/lib/libvulkan.1.dylib",
+                    "/opt/homebrew/opt/molten-vk/lib/libMoltenVK.dylib",
+                    "/usr/local/lib/libvulkan.1.dylib",
+                    "/usr/local/lib/libMoltenVK.dylib",
+                ]
+                .map(std::path::PathBuf::from),
+            );
+        }
+        #[cfg(target_os = "ios")]
+        {
+            if let Ok(exe) = std::env::current_exe()
+                && let Some(dir) = exe.parent()
+            {
+                candidates.push(dir.join("Frameworks/MoltenVK.framework/MoltenVK"));
+                candidates.push(dir.join("Frameworks/libMoltenVK.dylib"));
+            }
+            candidates.extend(
+                ["MoltenVK.framework/MoltenVK", "libMoltenVK.dylib"].map(std::path::PathBuf::from),
+            );
+        }
+        for path in &candidates {
+            if path.is_absolute() && !path.exists() {
+                continue;
+            }
+            // SAFETY: loading a platform Vulkan/MoltenVK loader dynamic library.
+            if let Ok(entry) = unsafe { ash::Entry::load_from(path) } {
+                return Ok(entry);
+            }
+        }
+    }
+    // SAFETY: dynamically loads the system Vulkan loader (`libvulkan.so.1` / `vulkan-1.dll`).
+    unsafe { ash::Entry::load() }.map_err(|e| format!("could not load Vulkan loader: {e}"))
 }
 
 impl GpuVectorRenderer {
@@ -249,9 +304,7 @@ impl GpuVectorRenderer {
     /// # Errors
     /// Returns a descriptive error string if Vulkan is unavailable or initialization fails.
     pub fn new(preferred: Option<(&[[u8; 16]], [u8; 16])>) -> Result<Self, String> {
-        // SAFETY: dynamically loads the system Vulkan loader (`libvulkan.so.1` / `vulkan-1.dll`).
-        let entry = unsafe { ash::Entry::load() }
-            .map_err(|e| format!("could not load Vulkan loader: {e}"))?;
+        let entry = load_vulkan_entry()?;
 
         let app_info = vk::ApplicationInfo::default()
             .application_name(c"vexemu")
@@ -260,7 +313,21 @@ impl GpuVectorRenderer {
             .engine_version(vk::make_api_version(0, 0, 1, 0))
             .api_version(vk::API_VERSION_1_1);
 
-        let instance_info = vk::InstanceCreateInfo::default().application_info(&app_info);
+        let mut inst_exts: Vec<*const std::ffi::c_char> = Vec::new();
+        let mut inst_flags = vk::InstanceCreateFlags::empty();
+        // SAFETY: querying available instance extensions before instance creation.
+        if let Ok(avail) = unsafe { entry.enumerate_instance_extension_properties(None) } {
+            let port = ash::khr::portability_enumeration::NAME;
+            if avail.iter().any(|p| p.extension_name_as_c_str() == Ok(port)) {
+                inst_exts.push(port.as_ptr());
+                inst_flags |= vk::InstanceCreateFlags::ENUMERATE_PORTABILITY_KHR;
+            }
+        }
+
+        let instance_info = vk::InstanceCreateInfo::default()
+            .application_info(&app_info)
+            .enabled_extension_names(&inst_exts)
+            .flags(inst_flags);
         // SAFETY: `app_info` and `instance_info` are valid for the duration of the call.
         let instance = unsafe { entry.create_instance(&instance_info, None) }
             .map_err(|e| format!("vkCreateInstance failed: {e}"))?;
@@ -295,6 +362,9 @@ impl GpuVectorRenderer {
             can_share,
             #[cfg(unix)]
             can_dmabuf,
+            has_portability_subset,
+            #[cfg(any(target_os = "android", target_os = "macos"))]
+            picture_exts,
         } = pick_physical_device(&instance, &physicals, preferred)?;
 
         // SAFETY: `physical` belongs to `instance`.
@@ -305,22 +375,31 @@ impl GpuVectorRenderer {
             .queue_family_index(queue_family)
             .queue_priorities(&queue_priority)];
 
+        let mut ext_names: Vec<*const std::ffi::c_char> = Vec::new();
+        if has_portability_subset {
+            ext_names.push(c"VK_KHR_portability_subset".as_ptr());
+        }
         #[cfg(unix)]
-        let ext_names: Vec<*const std::ffi::c_char> = {
-            let mut names = Vec::new();
+        {
             if can_share || can_dmabuf {
-                names.push(ash::khr::external_memory_fd::NAME.as_ptr());
+                ext_names.push(ash::khr::external_memory_fd::NAME.as_ptr());
             }
             if can_share {
-                names.push(ash::khr::external_semaphore_fd::NAME.as_ptr());
+                ext_names.push(ash::khr::external_semaphore_fd::NAME.as_ptr());
             }
             if can_dmabuf {
-                names.push(ash::ext::external_memory_dma_buf::NAME.as_ptr());
+                ext_names.push(ash::ext::external_memory_dma_buf::NAME.as_ptr());
             }
-            names
-        };
-        #[cfg(not(unix))]
-        let ext_names: Vec<*const std::ffi::c_char> = Vec::new();
+        }
+        #[cfg(any(target_os = "android", target_os = "macos"))]
+        if let Some(needed) = picture_exts {
+            let fences = ash::khr::external_semaphore_fd::NAME;
+            for &name in needed {
+                if !(can_share && name == fences) {
+                    ext_names.push(name.as_ptr());
+                }
+            }
+        }
 
         let device_info = vk::DeviceCreateInfo::default()
             .queue_create_infos(&queue_info)
@@ -329,6 +408,15 @@ impl GpuVectorRenderer {
         // SAFETY: `physical` and `device_info` are valid; requested extensions were verified.
         let device = unsafe { instance.create_device(physical, &device_info, None) }
             .map_err(|e| format!("vkCreateDevice failed: {e}"))?;
+
+        #[cfg(any(target_os = "android", target_os = "macos"))]
+        let pictures = if picture_exts.is_some() {
+            // SAFETY: `device` was made from `physical` with `picture_exts`, and `Drop` destroys
+            // the ring before destroying `device`.
+            unsafe { forge_gpu_picture::Ring::new(&instance, physical, &device) }
+        } else {
+            None
+        };
 
         // SAFETY: queue family index `queue_family` and queue index 0 were created above.
         let queue = unsafe { device.get_device_queue(queue_family, 0) };
@@ -484,6 +572,10 @@ impl GpuVectorRenderer {
             next_shared_id: 1,
             #[cfg(unix)]
             dmabuf: None,
+            #[cfg(any(target_os = "android", target_os = "macos"))]
+            pictures,
+            #[cfg(any(target_os = "android", target_os = "macos"))]
+            picture_out: None,
             tuning: VectorTuning::default(),
         })
     }
@@ -516,6 +608,14 @@ impl GpuVectorRenderer {
     #[must_use]
     pub const fn can_dmabuf(&self) -> bool {
         self.can_dmabuf
+    }
+
+    /// Whether Android or macOS can show this GPU's pictures from where they are
+    /// ([`Self::render_picture`]).
+    #[cfg(any(target_os = "android", target_os = "macos"))]
+    #[must_use]
+    pub const fn shows_pictures(&self) -> bool {
+        self.pictures.is_some()
     }
 
     /// Clear accumulated phosphor persistence before the next rendered frame (for reset / load).
@@ -774,6 +874,174 @@ impl GpuVectorRenderer {
         }
     }
 
+    /// Render `segments` at `(width, height)` into a picture that Android or macOS shows from
+    /// where it is (`AHardwareBuffer` with fences on Android, `IOSurface` on macOS).
+    ///
+    /// Returns `Ok(None)` while every picture of the ring is still shown or waiting to be.
+    ///
+    /// # Errors
+    /// Returns an error if the device cannot share pictures or Vulkan execution fails.
+    #[cfg(any(target_os = "android", target_os = "macos"))]
+    pub fn render_picture(
+        &mut self,
+        width: u32,
+        height: u32,
+        segments: &[VectorSegment],
+    ) -> Result<Option<PictureFrame>, String> {
+        if self.pictures.is_none() {
+            return Err("the GPU shares no pictures".into());
+        }
+        self.ensure_beam_target(width, height)?;
+        self.ensure_picture_buffer(width, height)?;
+
+        let Some(pic_target) =
+            self.pictures.as_mut().ok_or("the GPU shares no pictures")?.begin((width, height))?
+        else {
+            return Ok(None);
+        };
+
+        let idx = self.slot_idx;
+        self.slot_idx = (self.slot_idx + 1) % RING_SLOTS;
+        let fence = self.slots[idx].fence;
+        // SAFETY: `fence` is valid.
+        let wait_res = unsafe {
+            self.device
+                .wait_for_fences(&[fence], true, u64::MAX)
+                .map_err(|e| format!("vkWaitForFences failed: {e}"))
+                .and_then(|()| {
+                    self.device
+                        .reset_fences(&[fence])
+                        .map_err(|e| format!("vkResetFences failed: {e}"))
+                })
+        };
+        if let Err(err) = wait_res {
+            if let Some(ring) = &mut self.pictures {
+                ring.abandon(pic_target);
+            }
+            return Err(err);
+        }
+
+        let seg_count =
+            upload_segments(&self.slots[idx].segments, segments, self.tuning.brightness_scale);
+        let out_buf = match &self.picture_out {
+            Some((_, _, buf, _)) => *buf,
+            None => {
+                if let Some(ring) = &mut self.pictures {
+                    ring.abandon(pic_target);
+                }
+                return Err("missing picture output buffer".into());
+            }
+        };
+        let out_bytes = u64::from(width) * u64::from(height) * 4;
+        let Some(target) = self.target.as_mut() else {
+            if let Some(ring) = &mut self.pictures {
+                ring.abandon(pic_target);
+            }
+            return Err("missing beam target".into());
+        };
+
+        update_composite_descriptor(
+            &self.device,
+            self.slots[idx].composite_set,
+            self.nearest_sampler,
+            target.view,
+            self.linear_sampler,
+            self.overlay.view,
+            out_buf,
+            out_bytes,
+        );
+
+        let cmd = self.slots[idx].cmd;
+        let need_clear = target.needs_clear;
+        target.needs_clear = false;
+
+        let ring = self.pictures.as_ref().ok_or("missing picture ring")?;
+        let record_res = record_frame_commands(
+            &self.device,
+            cmd,
+            self.render_pass,
+            self.decay_layout,
+            self.decay_pipeline,
+            self.beam_layout,
+            self.beam_pipeline,
+            self.composite_layout,
+            self.composite_pipeline,
+            self.slots[idx].beam_set,
+            self.slots[idx].composite_set,
+            target,
+            need_clear,
+            seg_count,
+            self.overlay.has_overlay,
+            self.tuning,
+            out_buf,
+            out_bytes,
+            OutputSync::Picture { ring, target: &pic_target },
+        );
+        if let Err(err) = record_res {
+            if let Some(ring) = &mut self.pictures {
+                ring.abandon(pic_target);
+            }
+            return Err(err);
+        }
+
+        let cmds = [cmd];
+        let (waits, signals) = (pic_target.wait.as_slice(), pic_target.signal.as_slice());
+        let stages = [vk::PipelineStageFlags::TRANSFER];
+        let submit = vk::SubmitInfo::default()
+            .command_buffers(&cmds)
+            .wait_semaphores(waits)
+            .wait_dst_stage_mask(&stages[..waits.len()])
+            .signal_semaphores(signals);
+        // SAFETY: `cmd`, semaphores, and `fence` are valid for this submission.
+        let submit_res = unsafe {
+            self.device
+                .queue_submit(self.queue, &[submit], fence)
+                .map_err(|e| format!("vkQueueSubmit (picture) failed: {e}"))
+        };
+        if let Err(err) = submit_res {
+            if let Some(ring) = &mut self.pictures {
+                ring.abandon(pic_target);
+            }
+            return Err(err);
+        }
+
+        // An `IOSurface` has no fence that the window waits for.
+        #[cfg(target_os = "macos")]
+        // SAFETY: `fence` was submitted above.
+        unsafe {
+            self.device
+                .wait_for_fences(&[fence], true, u64::MAX)
+                .map_err(|e| format!("vkWaitForFences (picture) failed: {e}"))?;
+        }
+
+        self.pictures.as_mut().ok_or("missing picture ring")?.finish(pic_target).map(Some)
+    }
+
+    #[cfg(any(target_os = "android", target_os = "macos"))]
+    fn ensure_picture_buffer(&mut self, width: u32, height: u32) -> Result<(), String> {
+        if let Some((w, h, _, _)) = &self.picture_out
+            && *w == width
+            && *h == height
+        {
+            return Ok(());
+        }
+        // SAFETY: drain GPU work before replacing the picture output buffer.
+        unsafe { self.device.device_wait_idle() }
+            .map_err(|e| format!("vkDeviceWaitIdle failed: {e}"))?;
+        if let Some((_, _, buf, mem)) = self.picture_out.take() {
+            // SAFETY: GPU is idle above.
+            unsafe {
+                self.device.destroy_buffer(buf, None);
+                self.device.free_memory(mem, None);
+            }
+        }
+        let bytes = u64::from(width) * u64::from(height) * 4;
+        let usage = vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC;
+        let (buf, mem) = create_device_buffer(&self.device, &self.mem_props, bytes, usage)?;
+        self.picture_out = Some((width, height, buf, mem));
+        Ok(())
+    }
+
     /// Render `segments` at `(width, height)` on the GPU and copy the RGBA8888 result into `dst`.
     ///
     /// Used when zero-copy OpenGL sharing is unavailable (headless tests, different GPUs, Windows,
@@ -1021,6 +1289,16 @@ impl Drop for GpuVectorRenderer {
             if let Some(out) = self.dmabuf.take() {
                 destroy_dmabuf_target(&self.device, out);
             }
+            #[cfg(any(target_os = "android", target_os = "macos"))]
+            {
+                if let Some(mut ring) = self.pictures.take() {
+                    ring.destroy();
+                }
+                if let Some((_, _, buf, mem)) = self.picture_out.take() {
+                    self.device.destroy_buffer(buf, None);
+                    self.device.free_memory(mem, None);
+                }
+            }
             if let Some(target) = self.target.take() {
                 destroy_beam_target(&self.device, target);
             }
@@ -1056,7 +1334,7 @@ impl Drop for GpuVectorRenderer {
     }
 }
 
-enum OutputSync {
+enum OutputSync<'a> {
     #[cfg(unix)]
     Shared {
         queue_family: u32,
@@ -1069,6 +1347,14 @@ enum OutputSync {
         dst: vk::Buffer,
         stride: u32,
     },
+    /// The packed output is copied into a picture that Android or macOS shows from where it is.
+    #[cfg(any(target_os = "android", target_os = "macos"))]
+    Picture {
+        ring: &'a forge_gpu_picture::Ring,
+        target: &'a forge_gpu_picture::Target,
+    },
+    #[cfg(not(any(target_os = "android", target_os = "macos")))]
+    _Marker(std::marker::PhantomData<&'a ()>),
 }
 
 fn upload_segments(buf: &MappedBuffer, segments: &[VectorSegment], brightness_scale: f32) -> u32 {
@@ -1112,7 +1398,7 @@ fn record_frame_commands(
     tuning: VectorTuning,
     out_buffer: vk::Buffer,
     out_bytes: u64,
-    sync: OutputSync,
+    sync: OutputSync<'_>,
 ) -> Result<(), String> {
     let begin =
         vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
@@ -1286,6 +1572,26 @@ fn record_frame_commands(
             );
         }
 
+        // Prevent a previous frame's copy from reading `out_buffer` while this frame writes it.
+        #[cfg(any(target_os = "android", target_os = "macos"))]
+        if matches!(sync, OutputSync::Picture { .. }) {
+            let reuse = [vk::BufferMemoryBarrier::default()
+                .src_access_mask(vk::AccessFlags::TRANSFER_READ)
+                .dst_access_mask(vk::AccessFlags::SHADER_WRITE)
+                .buffer(out_buffer)
+                .offset(0)
+                .size(out_bytes)];
+            device.cmd_pipeline_barrier(
+                cmd,
+                vk::PipelineStageFlags::TRANSFER,
+                vk::PipelineStageFlags::COMPUTE_SHADER,
+                vk::DependencyFlags::empty(),
+                &[],
+                &reuse,
+                &[],
+            );
+        }
+
         // Pass 2: P4 phosphor tone-curve + native-resolution overlay composite into RGBA8888.
         let comp_push = CompositePush {
             width: target.width,
@@ -1375,6 +1681,27 @@ fn record_frame_commands(
                     &[],
                 );
             }
+            #[cfg(any(target_os = "android", target_os = "macos"))]
+            OutputSync::Picture { ring, target: pic_target } => {
+                let to_copy = [vk::BufferMemoryBarrier::default()
+                    .src_access_mask(vk::AccessFlags::SHADER_WRITE)
+                    .dst_access_mask(vk::AccessFlags::TRANSFER_READ)
+                    .buffer(out_buffer)
+                    .offset(0)
+                    .size(out_bytes)];
+                device.cmd_pipeline_barrier(
+                    cmd,
+                    vk::PipelineStageFlags::COMPUTE_SHADER,
+                    vk::PipelineStageFlags::TRANSFER,
+                    vk::DependencyFlags::empty(),
+                    &[],
+                    &to_copy,
+                    &[],
+                );
+                ring.copy_buffer(cmd, pic_target, out_buffer, 0, target.width);
+            }
+            #[cfg(not(any(target_os = "android", target_os = "macos")))]
+            OutputSync::_Marker(_) => unreachable!(),
             OutputSync::HostReadback => {
                 let to_host = [vk::BufferMemoryBarrier::default()
                     .src_access_mask(vk::AccessFlags::SHADER_WRITE)
@@ -1407,6 +1734,9 @@ struct PickedDevice {
     can_share: bool,
     #[cfg(unix)]
     can_dmabuf: bool,
+    has_portability_subset: bool,
+    #[cfg(any(target_os = "android", target_os = "macos"))]
+    picture_exts: Option<&'static [&'static CStr]>,
 }
 
 fn pick_physical_device(
@@ -1436,23 +1766,23 @@ fn pick_physical_device(
         let dev_uuid = id_props.device_uuid;
         let drv_uuid = id_props.driver_uuid;
 
-        #[cfg(unix)]
-        let can_share = {
-            // SAFETY: `phys` belongs to `instance`.
-            let exts =
-                unsafe { instance.enumerate_device_extension_properties(phys) }.unwrap_or_default();
-            let has = |target: &CStr| {
-                exts.iter().any(|e| {
-                    // SAFETY: Vulkan guarantees null-terminated UTF-8/ASCII extension names.
-                    unsafe { CStr::from_ptr(e.extension_name.as_ptr()) == target }
-                })
-            };
-            has(ash::khr::external_memory_fd::NAME) && has(ash::khr::external_semaphore_fd::NAME)
+        // SAFETY: `phys` belongs to `instance`.
+        let exts =
+            unsafe { instance.enumerate_device_extension_properties(phys) }.unwrap_or_default();
+        let has = |target: &std::ffi::CStr| {
+            exts.iter().any(|e| e.extension_name_as_c_str() == Ok(target))
         };
+
+        let has_portability_subset = has(c"VK_KHR_portability_subset");
+        #[cfg(unix)]
+        let can_share =
+            has(ash::khr::external_memory_fd::NAME) && has(ash::khr::external_semaphore_fd::NAME);
         #[cfg(not(unix))]
         let can_share = false;
         #[cfg(unix)]
         let can_dmabuf = exports_dmabuf(instance, phys);
+        #[cfg(any(target_os = "android", target_os = "macos"))]
+        let picture_exts = forge_gpu_picture::extensions(has);
 
         let mut score = match device_type {
             vk::PhysicalDeviceType::DISCRETE_GPU => 300,
@@ -1469,6 +1799,10 @@ fn pick_physical_device(
         if can_share {
             score += 50;
         }
+        #[cfg(any(target_os = "android", target_os = "macos"))]
+        if picture_exts.is_some() {
+            score += 50;
+        }
 
         if best.as_ref().is_none_or(|(b, _)| score > *b) {
             best = Some((
@@ -1481,6 +1815,9 @@ fn pick_physical_device(
                     can_share,
                     #[cfg(unix)]
                     can_dmabuf,
+                    has_portability_subset,
+                    #[cfg(any(target_os = "android", target_os = "macos"))]
+                    picture_exts,
                 },
             ));
         }

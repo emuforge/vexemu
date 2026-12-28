@@ -48,5 +48,5 @@ crates outside the pure core, built by default in `apps/vexemu` behind removable
 | Extra | Cargo feature | State |
 |---|---|---|
 | Screen overlays (`extras/overlays`, `.svg`, `.png`, `.ovr` from `<data_dir>/overlays/`, per-game selection and `25%` to `100%` opacity) | `overlays` | done (enabled in standalone, libretro, and WebAssembly; defaults to `None`) |
-| Vulkan GPU vector renderer (`extras/gpu-vectors`, anti-aliased `MAX`-blended `VectorSegment` beams at native viewport resolution + native SVG overlay compositing + Linux zero-copy Vulkan/GL sharing, and dmabufs for a streaming host) | `gpu-vectors` | done (standalone app, and the libretro/`forge-c` core on Linux; defaults to `Off`) |
+| Vulkan GPU vector renderer (`extras/gpu-vectors`, anti-aliased `MAX`-blended `VectorSegment` beams at native viewport resolution + native SVG overlay compositing + zero-copy presentation on Linux, Android, and macOS, and dmabufs for a streaming host) | `gpu-vectors` | done (standalone app and libretro/`forge-c` core; defaults to `Off`) |
 | CRT vector tuning (`forge-extra-phosphor` + scaled rasterizer: `Phosphor persistence`, `Line brightness` 1 to 9, `Bloom glow` Off/Low/Medium/High, `Software render scale` 1x to 3x) | `vector_tuning` | done (enabled in standalone, libretro, and WebAssembly; zero-cost at stock defaults) |

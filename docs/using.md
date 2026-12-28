@@ -88,7 +88,8 @@ Notes on settings:
   on resize.
 - **GPU vectors (`gpu-vectors` feature):** Uses Vulkan (`ash`) to draw crisp anti-aliased
   `MAX`-blended beam segments directly from `vexemu-core`'s `VectorSegment` stream at native window
-  viewport resolution (with zero-copy Vulkan-to-OpenGL sharing on Linux when supported). Streamed
+  viewport resolution, with zero-copy presentation on Linux (Vulkan-to-OpenGL sharing), Android
+  (`AHardwareBuffer`), and macOS (`IOSurface` via MoltenVK) when supported. Streamed
   from an emuforge server, the GPU draws at the stream's size and hands each frame to the video
   encoder as a Linux dmabuf. Falls back cleanly to the CPU path if no Vulkan driver is available.
 - **Vector tuning (`vector_tuning` feature):** Works across standalone, libretro, and WebAssembly;
