@@ -10,7 +10,7 @@ emuforge emulators alongside GCE Vectrex hardware emulation. **State** is *done*
 | Feature | State |
 |---|---|
 | Standalone app, `--control`, `--core`, dual-export libretro + `forge-c` (`emuforge.h`) | done |
-| Zero-import WebAssembly core (`apps/vexemu-wasm`) | done |
+| Zero-import WebAssembly core (`apps/vexemu-wasm`) | done: emits `VEC1` GPU vector packets for host WebGPU/WebGL2 scaling and bloom via `emuforge-gpu.mjs` (skipping CPU rasterization), with automatic CPU RGBA8888 fallback |
 | Streaming from a server | done: with **GPU vectors** on, `extras/gpu-vectors` hands a streaming host (`emuserver-session`) each frame as a Linux dmabuf (`forge-c` 0.4 `show_dmabuf`), drawn at the stream's size, which it encodes without reading pixels back |
 | Boot directly from cartridge image (`.vec`, `.bin`, `.rom`, `.zip`) without GCE EXEC ROM | done |
 | Shared `forge-app` menu overlay: pause, savestates, controls, settings, reset, quit | done |
@@ -47,6 +47,6 @@ crates outside the pure core, built by default in `apps/vexemu` behind removable
 
 | Extra | Cargo feature | State |
 |---|---|---|
-| Screen overlays (`extras/overlays`, `.svg`, `.png`, `.ovr` from `<data_dir>/overlays/`, per-game selection and `25%` to `100%` opacity) | `overlays` | done (enabled in standalone, libretro, and WebAssembly; defaults to `None`) |
+| Screen overlays (`extras/overlays`, `.svg`, `.png`, `.ovr` from `<data_dir>/overlays/`, per-game selection and `25%` to `100%` opacity) | `overlays` | done (enabled in standalone and libretro; in WebAssembly, `emuforge-gpu.mjs` decodes `.svg`/`.png`/`.ovr` natively on the browser GPU so `vexemu.wasm` stays lean) |
 | Vulkan GPU vector renderer (`extras/gpu-vectors`, anti-aliased `MAX`-blended `VectorSegment` beams at native viewport resolution + native SVG overlay compositing + zero-copy presentation on Linux, Android, and macOS, and dmabufs for a streaming host) | `gpu-vectors` | done (standalone app and libretro/`forge-c` core; defaults to `Off`) |
 | CRT vector tuning (`forge-extra-phosphor` + scaled rasterizer: `Phosphor persistence`, `Line brightness` 1 to 9, `Bloom glow` Off/Low/Medium/High, `Software render scale` 1x to 3x) | `vector_tuning` | done (enabled in standalone, libretro, and WebAssembly; zero-cost at stock defaults) |

@@ -117,7 +117,9 @@ paths on macOS/Windows, and app-private storage on Android/iOS.
   `vexemu_libretro.dll`) plus a standalone libretro archive.
 - **Android (arm64):** Install the signed `.apk`, or load `vexemu_libretro_android.so` from the
   Android libretro zip.
-- **WebAssembly (`wasm32`):** Zero-import `vexemu.wasm` with `emuforge-wasm.mjs` and TypeScript
+- **WebAssembly (`wasm32`):** Zero-import `vexemu.wasm` with `emuforge-wasm.mjs`, `emuforge-gpu.mjs`
+  (WebGPU + WebGL2 hardware vector renderer for `VEC1` packets, multi-pass CRT bloom, arbitrary
+  display scaling, and browser-native `.svg`/`.png`/`.ovr` overlays), and TypeScript declarations.
   definitions (`vexemu.json`, `emuforge-wasm.d.ts`), built with `overlays` and `vector_tuning`
   (pure CPU software renderer, no Vulkan dependency).
 - **Libretro and `forge-c` (`apps/vexemu-libretro`):** Dual-exports both standard libretro

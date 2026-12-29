@@ -19,11 +19,23 @@ use forge_app::standalone::{
 #[cfg(feature = "vector_tuning")]
 use forge_extra_phosphor::{PhosphorFilter, PhosphorMode};
 use vexemu_core::input::button;
+use vexemu_core::vector::MAX_COORD;
 #[cfg(feature = "vector_tuning")]
-use vexemu_core::vector::{MAX_COORD, VectorSegment};
+use vexemu_core::vector::VectorSegment;
 use vexemu_core::{
     AUDIO_RATE, Console as Vectrex, Controller, FRAME_RATE, HEIGHT, Input as Held, Settings, WIDTH,
 };
+
+/// FourCC format tag for resolution-independent CRT vector command packets consumed by host GPU
+/// renderers (WebGPU / WebGL2 via `forge-wasm` / `emuforge-gpu.mjs`).
+const VEC1_FORMAT: [u8; 4] = *b"VEC1";
+const VEC1_VERSION: u32 = 1;
+const VEC1_FLAG_CLEAR_PERSISTENCE: u32 = 1 << 0;
+const VEC1_HEADER_BYTES: usize = 48;
+const VEC1_SEGMENT_BYTES: usize = 32;
+const VEC1_DEFAULT_PERSISTENCE: f32 = 0.42;
+const VEC1_DEFAULT_LINE_RADIUS: f32 = 0.70;
+const VEC1_PHOSPHOR_P4: [f32; 3] = [0.949, 0.973, 1.0];
 
 const fn btn(name: &'static str, pad: &'static str) -> Button {
     Button { name, pad }
@@ -209,7 +221,6 @@ const P4_LUT: [[u8; 4]; 256] = {
     lut
 };
 
-#[cfg(feature = "vector_tuning")]
 /// Gamma-lifted brightness curve mapping Vectrex Z-axis DAC (`0..=127`) to `0..=255`.
 const Z_TO_BRIGHTNESS: [u8; 128] = {
     let mut lut = [0u8; 128];
@@ -480,7 +491,10 @@ struct Game {
     gpu_dmabuf: GpuSharing,
     #[cfg(all(feature = "gpu-vectors", any(target_os = "android", target_os = "macos")))]
     gpu_pictures: forge_app::gpu_picture::GpuPictures,
-    #[cfg(any(feature = "gpu-vectors", feature = "vector_tuning"))]
+    /// True when the active host accepts `VEC1` GPU command packets (WebGPU/WebGL2 browser host).
+    host_gpu_vectors: bool,
+    /// Set on load, reset, and savestate restore so the host GPU clears phosphor trails.
+    clear_host_persistence: bool,
     skipped_cpu_raster: bool,
     #[cfg(feature = "vector_tuning")]
     phosphor_mode: PhosphorMode,
@@ -533,7 +547,8 @@ impl Game {
             gpu_dmabuf: GpuSharing::Unknown,
             #[cfg(all(feature = "gpu-vectors", any(target_os = "android", target_os = "macos")))]
             gpu_pictures: forge_app::gpu_picture::GpuPictures::default(),
-            #[cfg(any(feature = "gpu-vectors", feature = "vector_tuning"))]
+            host_gpu_vectors: false,
+            clear_host_persistence: true,
             skipped_cpu_raster: false,
             #[cfg(feature = "vector_tuning")]
             phosphor_mode: PhosphorMode::Off,
@@ -938,6 +953,60 @@ impl Game {
         false
     }
 
+    /// Serializes the current frame's resolution-independent `VectorSegment` list and active CRT
+    /// tuning parameters into a zero-allocation `VEC1` binary packet for host WebGPU/WebGL2
+    /// presentation.
+    fn write_vec1_packet(&self, out: &mut Vec<u8>) {
+        let segments = self.console.vector_segments();
+        let active_count = segments
+            .iter()
+            .filter(|seg| Z_TO_BRIGHTNESS[usize::from(seg.intensity & 0x7F)] != 0)
+            .count();
+        out.reserve(VEC1_HEADER_BYTES + active_count * VEC1_SEGMENT_BYTES);
+
+        #[cfg(feature = "vector_tuning")]
+        let (persistence, brightness_scale, bloom_level) = {
+            let persistence = if self.phosphor_mode.is_off() {
+                VEC1_DEFAULT_PERSISTENCE
+            } else {
+                f32::from(self.phosphor_mode.blend_percent()) / 100.0
+            };
+            let brightness_scale = f32::from(self.line_brightness) / 5.0;
+            let bloom_level = f32::from(self.bloom_level);
+            (persistence, brightness_scale, bloom_level)
+        };
+        #[cfg(not(feature = "vector_tuning"))]
+        let (persistence, brightness_scale, bloom_level) =
+            (VEC1_DEFAULT_PERSISTENCE, 1.0f32, 0.0f32);
+
+        let flags = if self.clear_host_persistence { VEC1_FLAG_CLEAR_PERSISTENCE } else { 0 };
+        out.extend_from_slice(&VEC1_FORMAT);
+        out.extend_from_slice(&VEC1_VERSION.to_le_bytes());
+        out.extend_from_slice(&flags.to_le_bytes());
+        out.extend_from_slice(&(active_count as u32).to_le_bytes());
+        out.extend_from_slice(&(MAX_COORD as f32).to_le_bytes());
+        out.extend_from_slice(&persistence.to_le_bytes());
+        out.extend_from_slice(&brightness_scale.to_le_bytes());
+        out.extend_from_slice(&VEC1_DEFAULT_LINE_RADIUS.to_le_bytes());
+        out.extend_from_slice(&bloom_level.to_le_bytes());
+        for c in VEC1_PHOSPHOR_P4 {
+            out.extend_from_slice(&c.to_le_bytes());
+        }
+
+        for seg in segments {
+            let bright = Z_TO_BRIGHTNESS[usize::from(seg.intensity & 0x7F)];
+            if bright == 0 {
+                continue;
+            }
+            let norm = f32::from(bright) / 255.0;
+            for v in
+                [seg.x0 as f32, seg.y0 as f32, seg.x1 as f32, seg.y1 as f32, norm, 0.0, 0.0, 0.0]
+            {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+    }
+
     fn controller_from(input: &Input, digital_stick: bool) -> Controller {
         let b = input.buttons;
         let up = (b & (1 << 0)) != 0;
@@ -1016,36 +1085,29 @@ impl Console for Game {
         let held = Held { ports: [p1, p2] };
 
         #[cfg(feature = "gpu-vectors")]
-        let use_gpu = self.gpu_vectors && !self.gpu_failed;
+        let use_gpu = self.host_gpu_vectors || (self.gpu_vectors && !self.gpu_failed);
         #[cfg(not(feature = "gpu-vectors"))]
-        let use_gpu = false;
+        let use_gpu = self.host_gpu_vectors;
 
         #[cfg(feature = "vector_tuning")]
         let use_scaled_sw = !use_gpu && self.sw_scale > 1;
         #[cfg(not(feature = "vector_tuning"))]
         let use_scaled_sw = false;
 
-        #[cfg(any(feature = "gpu-vectors", feature = "vector_tuning"))]
-        {
-            let skip_1x = use_gpu || use_scaled_sw;
-            self.skipped_cpu_raster = skip_1x;
-            self.console.run_frame_with_raster(held, !skip_1x);
-            #[cfg(feature = "vector_tuning")]
-            if use_scaled_sw {
-                let segments = self.console.vector_segments();
-                self.scaled_raster.rasterize_frame(segments, self.sw_scale);
-            }
-        }
-        #[cfg(all(not(feature = "gpu-vectors"), not(feature = "vector_tuning")))]
-        {
-            let _ = (use_gpu, use_scaled_sw);
-            self.console.run_frame(held);
+        let skip_1x = use_gpu || use_scaled_sw;
+        self.skipped_cpu_raster = skip_1x;
+        self.console.run_frame_with_raster(held, !skip_1x);
+        #[cfg(feature = "vector_tuning")]
+        if use_scaled_sw {
+            let segments = self.console.vector_segments();
+            self.scaled_raster.rasterize_frame(segments, self.sw_scale);
         }
         Ok(())
     }
 
     fn reset(&mut self) -> bool {
         self.console.reset();
+        self.clear_host_persistence = true;
         #[cfg(feature = "gpu-vectors")]
         if let Some(gpu) = &mut self.gpu {
             gpu.clear_persistence();
@@ -1059,6 +1121,14 @@ impl Console for Game {
     }
 
     fn present(&mut self, screen: &mut Screen<'_>) -> Result<(), String> {
+        if let Some(buf) = screen.gpu_packet(VEC1_FORMAT, (WIDTH as u32, HEIGHT as u32)) {
+            self.host_gpu_vectors = true;
+            self.write_vec1_packet(buf);
+            self.clear_host_persistence = false;
+            return Ok(());
+        }
+        self.host_gpu_vectors = false;
+
         #[cfg(feature = "gpu-vectors")]
         if self.gpu_vectors {
             let (raw_w, raw_h) = screen.viewport().unwrap_or((WIDTH as u32, HEIGHT as u32));
@@ -1138,7 +1208,6 @@ impl Console for Game {
             return Ok(());
         }
 
-        #[cfg(any(feature = "gpu-vectors", feature = "vector_tuning"))]
         if self.skipped_cpu_raster {
             self.console.vector.finish_frame();
             self.skipped_cpu_raster = false;
@@ -1295,6 +1364,7 @@ impl Console for Game {
     fn load_state(&mut self, state: &[u8]) -> Result<(), String> {
         let res = self.console.load_state(state);
         if res.is_ok() {
+            self.clear_host_persistence = true;
             #[cfg(feature = "gpu-vectors")]
             if let Some(gpu) = &mut self.gpu {
                 gpu.clear_persistence();
@@ -1492,5 +1562,76 @@ mod tests {
         assert_eq!(mono, game.console.framebuffer());
 
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn host_gpu_packet_emits_vec1_segments_and_skips_cpu_rasterization() {
+        struct Vec1Host {
+            accept: bool,
+            pixels: Vec<u8>,
+            packet: Vec<u8>,
+        }
+        impl forge_app::screen::ScreenHost for Vec1Host {
+            fn map_pixels(&mut self, width: u32, height: u32) -> &mut [u8] {
+                self.pixels.resize(width as usize * height as usize * 4, 0);
+                &mut self.pixels
+            }
+            fn accepts_gpu_packet(&self, format: [u8; 4]) -> bool {
+                self.accept && format == VEC1_FORMAT
+            }
+            fn gpu_packet_buf(
+                &mut self,
+                format: [u8; 4],
+                _size: (u32, u32),
+            ) -> Option<&mut Vec<u8>> {
+                (self.accept && format == VEC1_FORMAT).then_some(&mut self.packet)
+            }
+        }
+
+        let defaults = default_settings();
+        let start = Start::for_tests(&defaults);
+        let mut game = Game::load(&minimal_cart(), &start).unwrap();
+        let idle = [Input::default(); PLAYERS];
+        let mut host = Vec1Host { accept: true, pixels: Vec::new(), packet: Vec::new() };
+        let (mut unused, mut scratch) = (Vec::new(), Vec::new());
+
+        // First present sets host_gpu_vectors and marks CLEAR_PERSISTENCE.
+        game.step(&idle).unwrap();
+        game.step(&idle).unwrap();
+        game.present(&mut Screen::with_host(&mut host, &mut unused, &mut scratch)).unwrap();
+        assert!(game.host_gpu_vectors);
+        assert_eq!(&host.packet[0..4], b"VEC1");
+        let flags0 = u32::from_le_bytes(host.packet[8..12].try_into().unwrap());
+        assert_eq!(flags0 & VEC1_FLAG_CLEAR_PERSISTENCE, VEC1_FLAG_CLEAR_PERSISTENCE);
+        let count0 = u32::from_le_bytes(host.packet[12..16].try_into().unwrap()) as usize;
+        assert!(count0 > 0, "Vectrex test cart should emit lit vector segments");
+        assert_eq!(host.packet.len(), VEC1_HEADER_BYTES + count0 * VEC1_SEGMENT_BYTES);
+
+        // Next frame skips CPU rasterization and clears the CLEAR_PERSISTENCE flag.
+        #[cfg(feature = "vector_tuning")]
+        {
+            game.set(BLOOM_BRIGHTNESS, 2);
+            game.set(LINE_BRIGHTNESS, 6);
+            game.set(PHOSPHOR, 4);
+        }
+        game.step(&idle).unwrap();
+        assert!(game.skipped_cpu_raster);
+        game.present(&mut Screen::with_host(&mut host, &mut unused, &mut scratch)).unwrap();
+        let flags1 = u32::from_le_bytes(host.packet[8..12].try_into().unwrap());
+        assert_eq!(flags1 & VEC1_FLAG_CLEAR_PERSISTENCE, 0);
+        #[cfg(feature = "vector_tuning")]
+        {
+            let pers = f32::from_le_bytes(host.packet[20..24].try_into().unwrap());
+            let bloom = f32::from_le_bytes(host.packet[32..36].try_into().unwrap());
+            assert!((pers - 0.75).abs() < 1e-5);
+            assert!((bloom - 2.0).abs() < 1e-5);
+        }
+
+        // Disabling host GPU packets mid-run cleanly falls back to CPU RGBA8888 without blanks.
+        host.accept = false;
+        game.step(&idle).unwrap();
+        game.present(&mut Screen::with_host(&mut host, &mut unused, &mut scratch)).unwrap();
+        assert!(!game.host_gpu_vectors);
+        assert_eq!(host.pixels.len(), WIDTH * HEIGHT * 4);
     }
 }
