@@ -4,6 +4,29 @@ Versioned release notes for vexemu. Per-game test results live in the
 [compatibility database](https://emuforge.org/emulators/vexemu/compatibility/), never in release
 notes.
 
+## 0.1.3
+
+WebGPU and WebGL2 `"VEC1"` browser vector rendering, Android and macOS zero-copy GPU vector
+presentation, and shared `forge` runtime upgrades.
+
+- **WebGPU and WebGL2 browser vectors (`vexemu-wasm`):** `vexemu-wasm` now emits `"VEC1"` GPU
+  command packets for browser-side WebGPU/WebGL2 vector rendering, multi-pass CRT bloom, and native
+  browser overlays, dropping unused WASM overlay dependencies for a smaller module.
+- **Android and macOS GPU vector presentation and pacing:** GPU vectors now present directly via
+  zero-copy/staged sharing on Android (`AHardwareBuffer`) and macOS (`IOSurface` via MoltenVK),
+  alongside Android ADPF `APerformanceHint` frame-pacing hints.
+- **Shared mini-frontend pause menu:** standalone builds on desktop and mobile now use `forge-app`'s
+  in-game pause overlay with 16-language localization (matching OS locale automatically), DPI-aware
+  landscape and portrait layouts, savestate slot cards with thumbnails, and mouse, keyboard,
+  gamepad, and touch navigation.
+- **Cross-platform savestates and `wasmemu`:** picks up `forge-state` / `forge-app` `EMUFORG`
+  auto-unpack for cross-platform savestates, `forge`'s shared `emuforge-worker.mjs` runtime, 180 ms
+  audio ring-buffer latency cap, `wasmemu-ui.wasm` overlay, and automatic publishing to
+  `wasmemu.emuforge.org`'s `stable` channel.
+- **Developer CLI, checks, and docs:** fixed `vexemu-dev --help` to exit cleanly with status 0,
+  added the `bins` smoke test to `tools/check.sh`, and upgraded documentation across the full
+  emuforge ecosystem (`emuforge` frontend, `emuserver`, and `wasmemu`).
+
 ## 0.1.2
 
 The same emulation as 0.1.1, with its GPU vectors in a game streamed from an emuforge server.
