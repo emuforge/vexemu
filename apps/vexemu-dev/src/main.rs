@@ -24,16 +24,16 @@ fn main() -> ExitCode {
     }
 }
 
-fn usage() -> ! {
-    eprintln!(
-        "\
+const USAGE: &str = "\
 Usage:
   vexemu-dev run <rom> [--frames N] [--headless] [--screenshot PATH.ppm] [--us] [--ram] [--exec-calls] [--press-b4] [--firmware PATH]
   vexemu-dev verify <rom> [--frames N] [--out FILE]
   vexemu-dev core <rom> [--frames N] [--headless] [--out FILE]
   vexemu-dev reload <rom> [--frames N]
-  vexemu-dev compare <rom> --firmware PATH [--frames N] [--detail N] [--only HEX]"
-    );
+  vexemu-dev compare <rom> --firmware PATH [--frames N] [--detail N] [--only HEX]";
+
+fn usage() -> ! {
+    eprintln!("{USAGE}");
     std::process::exit(2);
 }
 
@@ -43,6 +43,10 @@ fn run() -> Result<(), String> {
         usage();
     }
     match args[0].as_str() {
+        "-h" | "--help" | "help" => {
+            println!("{USAGE}");
+            Ok(())
+        }
         "run" => cmd_run(&args[1..]),
         "verify" => cmd_verify(&args[1..]),
         "core" => cmd_core(&args[1..]),

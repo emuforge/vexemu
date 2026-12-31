@@ -19,10 +19,11 @@ work together. They all hold here. MUST, SHOULD and MAY are used as in RFC 2119.
   hardware documentation, chip data sheets, tests, and black-box game observations. **Do NOT read
   the source code of any other Vectrex or 6809 emulator** (VecX, ParaJVE, Vide, MAME, etc., in any
   language or HDL), and **do NOT read disassemblies or listings of GCE's EXEC ROM**.
-- Keep `docs/` (including `docs/using.md`, `docs/status.md`, `docs/features.md`,
-  `docs/development.md`, `docs/releasing.md`, `docs/releases.md`, `docs/architecture.md`,
-  `docs/savestates.md`, `docs/hw/*.md`, and `ROADMAP.md`) in sync with code changes in the same
-  piece of work. Always update `docs/releases.md` on `main` before cutting a version tag.
+- Keep all of `docs/` (`overview.md`, `README.md`, `using.md`, `status.md`, `features.md`,
+  `development.md`, `releasing.md`, `releases.md`, `architecture.md`, `performance.md`,
+  `savestates.md`, `how-it-was-made.md`, `hw/*.md`, and `ROADMAP.md`) in sync with code changes in
+  the same piece of work (no HTML, no em dashes, no per-game compatibility counts, verified with
+  `forge-docs check .`). Always update `docs/releases.md` on `main` before cutting a version tag.
 - `ATTRIBUTION.md` records every public source and tool used.
 
 ## Code
@@ -34,10 +35,11 @@ work together. They all hold here. MUST, SHOULD and MAY are used as in RFC 2119.
 - `crates/vexemu-core` is a pure, deterministic, stepped core with no window, sound device,
   gamepad, thread, file I/O, or front-end code. It has no dependency on any extra.
 - `extras/overlays` (`vexemu-overlays`) and `extras/gpu-vectors` (`vexemu-gpu-vectors`) are
-  owner-added extras: both are workspace members enabled in `apps/vexemu` by default behind the
-  `overlays` and `gpu-vectors` Cargo features (`vexemu-libretro` and `vexemu-wasm` enable only
-  `overlays`), defaulting to `None` / `Off` so standard measurements and `vexemu-lab` run with
-  pure monochrome P4 CPU output and zero extra overhead.
+  owner-added extras: both are workspace members enabled in `apps/vexemu` and `apps/vexemu-libretro`
+  by default behind the `overlays` and `gpu-vectors` Cargo features (`vexemu-wasm` enables
+  `vector_tuning` and emits `"VEC1"` GPU packets for browser-side rendering and overlays),
+  defaulting to `None` / `Off` so standard measurements and `vexemu-lab` run with pure monochrome
+  P4 CPU output and zero extra overhead.
 - Savestates use `forge-state` with versioned sections and layout tests.
 - Emulate the hardware. Never recognise a game in `crates/vexemu-core` to treat it specially.
 - **What the console itself runs is ours.** Our built-in EXEC ROM replacement (`$F000–$FFFF`, plus
@@ -57,5 +59,6 @@ work together. They all hold here. MUST, SHOULD and MAY are used as in RFC 2119.
 - Commit each milestone as it is built (scaffold and license, CPU/bus, each hardware subsystem
   with its `docs/hw/` page, EXEC replacement, app/extras/lab/packages, game fixes, and each
   optimization pass) once its tests pass. Never squash into a single commit.
-- `tools/check.sh` MUST pass before every push.
+- `tools/check.sh` (format, clippy, tests, bins, licenses, markdown) MUST pass before every push.
+  Say which checks ran, and which did not.
 - No AI attribution lines in commits. No comparison with another project.

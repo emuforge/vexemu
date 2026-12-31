@@ -6,7 +6,7 @@ You need the Rust toolchain named in `rust-toolchain.toml` (Rust 1.90+, edition 
 cargo build --release
 cargo test --workspace
 tools/check.sh          # everything CI runs; run before every push
-tools/check.sh clippy   # one part: format, clippy, tests, licenses, or markdown
+tools/check.sh clippy   # one part: format, clippy, tests, bins, licenses, or markdown
 ```
 
 `tools/check.sh` also uses two tools:
@@ -25,10 +25,10 @@ cargo run --release -p vexemu -- /path/to/game.vec
 # Pure core app without optional extras
 cargo check -p vexemu --no-default-features
 
-# Dual-export libretro + forge-c core (overlays + vector_tuning, no Vulkan)
+# Dual-export libretro + forge-c core (overlays, vector_tuning, and gpu-vectors)
 cargo build --release -p vexemu-libretro
 
-# WebAssembly core (overlays + vector_tuning, no Vulkan)
+# WebAssembly core (vector_tuning + VEC1 GPU command packets, no Vulkan)
 cargo build --release --target wasm32-unknown-unknown -p vexemu-wasm
 ```
 

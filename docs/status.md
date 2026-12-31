@@ -35,11 +35,12 @@ on vexemu belongs in the
   brightness (`1` to `9`), bloom glow (`Off`/`Low`/`Medium`/`High`), and `1x` to `3x` software
   render scale across standalone, libretro, and WebAssembly.
 - **Libretro and `forge-c` (`apps/vexemu-libretro`):** Dual-export `cdylib` exposing both
-  `retro_*` (`forge-libretro`) and `emuforge_*` (`forge-c` v0.2) over `vexemu::CORE` (with
-  `overlays` and `vector_tuning` enabled, `gpu-vectors` disabled), embedded Vectrex controller
-  SVG/layout, icon, and cartridge SHA-1/title identification.
+  `retro_*` (`forge-libretro`) and `emuforge_*` (`forge-c`) over `vexemu::CORE` (with `overlays`,
+  `vector_tuning`, and `gpu-vectors` enabled), embedded Vectrex controller SVG/layout, icon, and
+  cartridge SHA-1/title identification.
 - **WebAssembly (`apps/vexemu-wasm`):** Zero-import `wasm32-unknown-unknown` core via
-  `forge-wasm` over `vexemu::CORE` (`overlays` and `vector_tuning` enabled).
+  `forge-wasm` over `vexemu::CORE` (`vector_tuning` enabled, emitting `"VEC1"` GPU command packets
+  for WebGPU/WebGL2 rendering and browser-native overlays).
 - **Compatibility lab (`apps/vexemu-lab`):** Unattended `forge-sweep` runner with retail catalog
   (`games.tsv`, pure monochrome core with no extras).
 - **Developer CLI (`apps/vexemu-dev`):** Headless `run`, `verify`, `core`, `reload`, plus opt-in

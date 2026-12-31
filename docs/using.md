@@ -64,6 +64,12 @@ can be customized from the menu's **Controls** page and is saved to `controls.tx
 
 ## Settings
 
+Press `F1`, `Escape`, or the gamepad Guide button in standalone mode to open the shared
+`forge-app` mini-frontend pause menu. It supports gamepad, keyboard, mouse, and touch navigation
+across 16 languages (matching the OS locale automatically), with DPI-aware landscape and portrait
+layouts, ten savestate slot cards with thumbnails, and categorized display, audio, core, controls,
+and touch settings.
+
 The menu contains shared `forge-app` settings (Fullscreen, Aspect, Integer scaling, VSync, Show
 FPS, Volume, Rewind) plus the Vectrex settings below (defined in `apps/vexemu/src/lib.rs`). Every
 Vectrex setting applies immediately without resetting the game.
@@ -104,7 +110,7 @@ paths on macOS/Windows, and app-private storage on Android/iOS.
 - `states/<game id>/`: ten savestate slots (`slot0` to `slot9`) with thumbnails. Retail Vectrex
   cartridges have no battery-backed save RAM. See [Savestates](savestates.md) for format details.
 
-## Platform notes
+## Platform notes and the emuforge ecosystem
 
 - **Linux (x86-64 and arm64, glibc and musl):** AppImage and `.tar.gz` bundles (with optional Vulkan
   `gpu-vectors` and zero-copy Vulkan-to-OpenGL sharing), plus `vexemu-lab` and libretro archives.
@@ -117,11 +123,21 @@ paths on macOS/Windows, and app-private storage on Android/iOS.
   `vexemu_libretro.dll`) plus a standalone libretro archive.
 - **Android (arm64):** Install the signed `.apk`, or load `vexemu_libretro_android.so` from the
   Android libretro zip.
-- **WebAssembly (`wasm32`):** Zero-import `vexemu.wasm` with `emuforge-wasm.mjs`, `emuforge-gpu.mjs`
-  (WebGPU + WebGL2 hardware vector renderer for `VEC1` packets, multi-pass CRT bloom, arbitrary
-  display scaling, and browser-native `.svg`/`.png`/`.ovr` overlays), and TypeScript declarations.
-  definitions (`vexemu.json`, `emuforge-wasm.d.ts`), built with `overlays` and `vector_tuning`
-  (pure CPU software renderer, no Vulkan dependency).
+- **WebAssembly (`wasm32`) and [wasmemu](https://emuforge.org/web/):** Zero-import `vexemu.wasm`
+  with `emuforge-wasm.mjs`, `emuforge-gpu.mjs` (WebGPU + WebGL2 hardware vector renderer for
+  `"VEC1"` command packets, multi-pass CRT bloom, arbitrary display scaling, and browser-native
+  `.svg`/`.png`/`.ovr` overlays), `vexemu.json`, and `emuforge-wasm.d.ts`, paired with `forge`'s
+  shared `emuforge-worker.mjs` runtime and `wasmemu-ui.wasm` in-game overlay. Published
+  automatically to the `stable` and `nightly` channels at `wasmemu.emuforge.org` for embedding with
+  `<emuforge-player>` or bundling with `wasmemu-pack`.
+- **[emuforge frontend](https://emuforge.org/frontend/):** Multi-system desktop and mobile app
+  that fetches vexemu's SHA-256-verified `forge-c` core on demand and shares savestates with
+  standalone builds.
+- **[emuserver](https://emuforge.org/server/):** Self-hosted library server that plays your games
+  in any browser via WebAssembly or streams Vulkan GPU vectors from the server (with Linux DMA-BUF
+  zero-copy encoding), pairs with the emuforge app for native playback, and syncs savestates across
+  devices.
 - **Libretro and `forge-c` (`apps/vexemu-libretro`):** Dual-exports both standard libretro
-  (`retro_*`) and `forge-c` v0.2 (`emuforge_*`) symbols (with `overlays` and `vector_tuning`),
-  embedded Vectrex controller SVG/layout, icon, and cartridge SHA-1/title identification.
+  (`retro_*`) and emuforge's `forge-c` (`emuforge_*`) symbols (with `overlays`, `vector_tuning`,
+  and `gpu-vectors`), embedded Vectrex controller SVG/layout, icon, and cartridge SHA-1/title
+  identification.

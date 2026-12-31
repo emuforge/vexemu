@@ -8,6 +8,20 @@ These pages are built from the `docs/` folder of [the repository](https://github
 at `main`. Per-game test results live in the
 [compatibility database](https://emuforge.org/emulators/vexemu/compatibility/), never in these pages.
 
+## Ecosystem
+
+vexemu runs standalone and across the broader [emuforge](https://emuforge.org) ecosystem:
+
+- **[emuforge frontend](https://emuforge.org/frontend/):** one multi-system app for Linux, macOS,
+  Windows, Android, and iOS that downloads verified `forge-c` cores on demand and shares savestates
+  with standalone builds.
+- **[emuserver](https://emuforge.org/server/):** self-hosted server for your own game library with
+  in-browser play, Linux DMA-BUF zero-copy GPU vector streaming, cross-device savestate sync, and
+  pairing with the emuforge app.
+- **[wasmemu](https://emuforge.org/web/):** embeddable WebAssembly player and static packager
+  serving vexemu's `stable` and `nightly` browser cores (with WebGPU/WebGL2 `VEC1` vector
+  rendering) at `wasmemu.emuforge.org`.
+
 ## Using and building
 
 - **[Using vexemu](using.md)**: running cartridges, analog/digital joystick and button controls,

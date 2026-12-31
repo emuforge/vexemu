@@ -9,6 +9,9 @@ EXEC BIOS replacement so only a game cartridge is needed. See `docs/status.md` f
 
 - **Documentation:** <https://emuforge.org/emulators/vexemu/docs/>
 - **What games do on it:** <https://emuforge.org/emulators/vexemu/compatibility/>
+- **All-in-one app:** [emuforge](https://emuforge.org/frontend/) runs vexemu and every other emuforge core on Linux, macOS, Windows, Android, and iOS.
+- **Self-hosted library:** [emuserver](https://emuforge.org/server/) serves your games in any browser, streams GPU vectors from your server with zero-copy DMA-BUF encoding, and syncs saves with the emuforge app.
+- **In the browser:** [wasmemu](https://emuforge.org/web/) embeds the vexemu WebAssembly core (with WebGPU/WebGL2 `VEC1` vector rendering and CRT bloom) via hosted `stable` and `nightly` channels.
 - **To help,** with an agent or without, start from the
   [harness](https://github.com/emuforge/harness).
 
